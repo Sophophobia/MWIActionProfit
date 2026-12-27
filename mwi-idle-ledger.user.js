@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [银河奶牛] 挂机流水
 // @namespace    mwi-idle-ledger
-// @version      0.1.4
+// @version      0.1.5
 // @homepageURL  https://github.com/Sophophobia/MWIActionProfit
 // @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-idle-ledger.user.js
 // @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-idle-ledger.user.js
@@ -35,6 +35,8 @@
   const pending = new Set();
   const nameCache = new Map();
   const expandedSessions = new Set();
+  const spriteAssets=new Map(), actionIcons=new Map();
+  let iconDiscoveryStarted=false, iconRefreshTimer=null;
   let gameI18n=null, zhNames={}, translationLoading=false, translationChecked=false;
   const isChinese=value=>typeof value==='string'&&/[一-龥]/.test(value);
   const knownNames={
@@ -249,6 +251,83 @@
     }
   }
 
+  function scheduleIconRefresh() {
+    if(!panel||iconRefreshTimer!=null)return;
+    iconRefreshTimer=setTimeout(()=>{iconRefreshTimer=null;if(panel)render();},200);
+  }
+  function rememberSprite(href,readFile=true) {
+    if(!href)return null;
+    let u;try{u=new URL(href,location.origin);}catch{return null;}
+    if(u.origin!==location.origin)return null;
+    const match=u.pathname.match(/\/([a-z_]+)_sprite(?:[.-][a-z0-9_-]+)?\.svg$/i);
+    if(!match)return null;
+    const fragment=u.hash.slice(1);u.hash='';
+    const path=u.pathname+u.search,type=match[1].toLowerCase();
+    if(!['actions','items','monsters','combat_monsters','skills','misc'].includes(type))return null;
+    let info=spriteAssets.get(path);
+    if(!info){info={type,ids:new Set(),loading:false,checked:false};spriteAssets.set(path,info);}
+    if(fragment)info.ids.add(fragment);
+    if(readFile&&!info.loading&&!info.checked) {
+      info.loading=true;
+      (async()=>{
+        try {
+          const r=await fetch(path);
+          if(r.ok) {
+            const xml=new DOMParser().parseFromString(await r.text(),'image/svg+xml');
+            for(const el of xml.querySelectorAll('[id]'))info.ids.add(el.getAttribute('id'));
+          }
+        }catch{}finally{info.loading=false;info.checked=true;scheduleIconRefresh();}
+      })();
+    }
+    return fragment?path+'#'+fragment:null;
+  }
+  function prepareIcons() {
+    if(!document.body)return;
+    for(const use of document.querySelectorAll('use')){
+      if(use.closest('#mwi-idle-ledger-panel'))continue;
+      rememberSprite(use.getAttribute('href')||use.getAttribute('xlink:href'));
+    }
+    for(const tile of document.querySelectorAll('[class*="SkillAction_skillAction"]')){
+      const use=tile.querySelector('use');
+      const href=rememberSprite(use?.getAttribute('href')||use?.getAttribute('xlink:href'));
+      if(!href)continue;
+      const id=href.split('#').pop();
+      const matches=Object.keys(clientData?.actionDetailMap||{}).filter(h=>h.endsWith('/'+id));
+      if(matches.length===1)actionIcons.set(matches[0],href);
+    }
+    try{for(const entry of performance.getEntriesByType('resource'))rememberSprite(entry.name);}catch{}
+    if(iconDiscoveryStarted)return;
+    const scripts=[...(document.scripts||[])].map(x=>x.src).filter(src=>src&&src.startsWith(location.origin+'/')&&src.split('?')[0].endsWith('.js'));
+    if(!scripts.length)return;
+    iconDiscoveryStarted=true;
+    // 尚未访问历史行动的页面也能找到原生图标：从游戏自己的静态资源声明读取 sprite 路径。
+    (async()=>{
+      for(const url of scripts)try {
+        const r=await fetch(url);if(!r.ok)continue;
+        const src=await r.text(),re=/(?:\/static\/media\/)?(?:actions|items|monsters|combat_monsters|skills|misc)_sprite(?:[.-][a-z0-9_-]+)?\.svg/gi;
+        for(const match of new Set(src.match(re)||[]))rememberSprite(match.startsWith('/')?match:'/static/media/'+match);
+      }catch{}
+    })();
+  }
+  function spriteMatch(types,ids) {
+    for(const type of types)for(const id of ids)for(const [path,info] of spriteAssets)
+      if(info.type===type&&info.ids.has(id))return path+'#'+id;
+    return null;
+  }
+  function actionIconHref(action) {
+    if(actionIcons.has(action))return actionIcons.get(action);
+    const detail=clientData?.actionDetailMap?.[action];
+    const type=(detail?.type||'').split('/').pop()||(action.startsWith('/actions/')?action.split('/')[2]:'');
+    const id=action.split('/').pop();
+    const possible=[id,detail?.iconHrid?.split('/').pop()].filter(Boolean);
+    const outputs=[...(detail?.outputItems||[]),...(detail?.dropTable||[])].map(o=>o.itemHrid?.split('/').pop()).filter(Boolean);
+    const preferred=type==='combat'||type==='labyrinth'?['monsters','combat_monsters','actions']:['actions','items','monsters','combat_monsters'];
+    return spriteMatch(preferred,possible)||spriteMatch(['items'],outputs)||spriteMatch(['skills'],[type])||null;
+  }
+  function actionIcon(action) {
+    const href=actionIconHref(action);
+    return href?'<svg class="session-icon" aria-hidden="true" focusable="false"><use href="'+esc(href)+'"></use></svg>':'<span class="session-icon session-icon-fallback" title="尚未找到此行动的原生图标" aria-hidden="true">◇</span>';
+  }
   function frontAction(state) {
     return [...state.queue.values()].sort((a,b)=>
       Number(Boolean(b.partyID))-Number(Boolean(a.partyID)) ||
@@ -543,14 +622,14 @@
       const hint=g.live?(g.hasStart?'进行中':'进行中 · 起点估算'):g.hasStart&&g.hasEnd?'已结束':'按已记录消息估算';
       const name=esc(getName(g.action)), time=esc(timeRange(g.start,g.end)), duration=esc(elapsed(g.start,g.end));
       const key=esc(g.key), isOpen=expandedSessions.has(g.key);
-      return '<details class="ledger-session" data-session-key="'+key+'"'+(isOpen?' open':'')+'><summary class="session-header"><span class="session-main"><strong title="'+name+'">'+name+'</strong><span class="session-time" title="'+time+' · '+duration+' · '+hint+'">'+time+' · '+duration+' · '+hint+'</span></span><span class="session-totals"><span><small>收获</small> <b class="positive">'+fmt(v.gain)+'</b></span><span><small>支出</small> <b class="negative">'+fmt(v.used)+'</b></span><span><small>净值'+(v.missing?'（缺价）':'')+'</small> <b class="'+(v.gain-v.used>=0?'positive':'negative')+'">'+signed(v.gain-v.used)+'</b></span></span></summary><div class="session-cols"><div><h4 class="positive">收获</h4>'+sideList(g.items,true)+'</div><div><h4 class="negative">消耗 / 支出</h4>'+sideList(g.items,false)+'</div></div></details>';
+      return '<details class="ledger-session" data-session-key="'+key+'"'+(isOpen?' open':'')+'><summary class="session-header"><span class="session-main">'+actionIcon(g.action)+'<strong title="'+name+'">'+name+'</strong><span class="session-time" title="'+time+' · '+duration+' · '+hint+'">'+time+' · '+duration+' · '+hint+'</span></span><span class="session-totals"><span><small>收获</small> <b class="positive">'+fmt(v.gain)+'</b></span><span><small>支出</small> <b class="negative">'+fmt(v.used)+'</b></span><span><small title="'+(v.missing?'部分物品缺价，合计不完整':'按市场快照估算')+'">净值'+(v.missing?'*':'')+'</small> <b class="'+(v.gain-v.used>=0?'positive':'negative')+'">'+signed(v.gain-v.used)+'</b></span></span></summary><div class="session-cols"><div><h4 class="positive">收获</h4>'+sideList(g.items,true)+'</div><div><h4 class="negative">消耗 / 支出</h4>'+sideList(g.items,false)+'</div></div></details>';
     }).join('');
   }
   async function render() {
     if (!panel) return;
     const marker = ++renderVersion, body = panel.querySelector('.ledger-body'), meta = panel.querySelector('.ledger-meta');
     if (!current) { body.textContent = status; return; }
-    refreshData(); learnVisibleNames(); prepareTranslations();
+    refreshData(); learnVisibleNames(); prepareTranslations(); prepareIcons();
     const [start,end] = dates(); if (start > end) { body.textContent='开始时间必须早于结束时间。'; return; }
     let rows; try { rows = await query(current.character,start,end); } catch(e) { body.textContent='读取失败：'+e.message; return; }
     if (!panel || marker !== renderVersion) return;
@@ -599,7 +678,7 @@
   }
   function mount() {
     if(!document.body || document.getElementById('mwi-idle-ledger-button'))return;
-    const style=document.createElement('style');style.textContent=`#mwi-idle-ledger-button{position:fixed;right:0;top:58%;z-index:9998;writing-mode:vertical-rl;padding:9px 4px;background:#232749;color:#8dddc6;border:1px solid #6ab3a3;border-right:0;border-radius:6px 0 0 6px;cursor:pointer;font:13px system-ui}#mwi-idle-ledger-panel{position:fixed;inset:0;z-index:100000;background:#0009;display:grid;place-items:center;color:#e7ebf6;font:13px system-ui}#mwi-idle-ledger-panel .ledger-dialog{width:min(870px,95vw);max-height:88vh;display:flex;flex-direction:column;border:1px solid #46516e;border-radius:10px;background:#1c213b;overflow:hidden;box-shadow:0 14px 50px #0009}#mwi-idle-ledger-panel header,#mwi-idle-ledger-panel nav,#mwi-idle-ledger-panel .ledger-toolbar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid #333b57;flex-wrap:wrap}#mwi-idle-ledger-panel header b{font-size:17px;flex:1}#mwi-idle-ledger-panel button,#mwi-idle-ledger-panel select,#mwi-idle-ledger-panel input{font:inherit;color:#dae2f5;background:#303959;border:1px solid #536181;border-radius:4px;padding:5px 9px}#mwi-idle-ledger-panel button{cursor:pointer}#mwi-idle-ledger-panel .selected{background:#477e72;color:#fff}#mwi-idle-ledger-panel .ledger-meta,#mwi-idle-ledger-panel footer{font-size:11px;color:#a5afc9;padding:7px 14px}#mwi-idle-ledger-panel .ledger-body{overflow:auto;padding:12px 14px;min-height:150px}#mwi-idle-ledger-panel .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}#mwi-idle-ledger-panel .metric{background:#262e49;padding:10px;border-radius:6px;display:grid;gap:6px}#mwi-idle-ledger-panel small,#mwi-idle-ledger-panel .ledger-note{color:#abb9d4}#mwi-idle-ledger-panel strong{font-size:20px}#mwi-idle-ledger-panel .positive{color:#8ee2b9}#mwi-idle-ledger-panel .negative{color:#f2a5a5}#mwi-idle-ledger-panel table{border-collapse:collapse;width:100%;font-size:12px}#mwi-idle-ledger-panel th,#mwi-idle-ledger-panel td{text-align:left;padding:7px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel th{color:#aebbd5;position:sticky;top:0;background:#242b44}#mwi-idle-ledger-panel summary{cursor:pointer;padding:12px 6px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel footer{border-top:1px solid #333b57}#mwi-idle-ledger-panel .ledger-session{border:1px solid #39445f;border-radius:6px;margin-bottom:5px;background:#202741}#mwi-idle-ledger-panel .session-header{display:flex;align-items:center;gap:9px;padding:9px 10px;white-space:nowrap;list-style:none;border:0;overflow-x:auto;min-width:0;scrollbar-width:thin}#mwi-idle-ledger-panel .session-header::-webkit-details-marker{display:none}#mwi-idle-ledger-panel .session-header::before{content:'▸';color:#a5afc9;flex:0 0 auto}#mwi-idle-ledger-panel .ledger-session[open]>.session-header::before{content:'▾'}#mwi-idle-ledger-panel .ledger-session[open]>.session-header{border-bottom:1px solid #37425a}#mwi-idle-ledger-panel .session-main{display:flex;align-items:center;gap:9px;min-width:max-content;flex:1}#mwi-idle-ledger-panel .session-main strong{font-size:13px}#mwi-idle-ledger-panel .session-time{font-size:11px;color:#abb9d4}#mwi-idle-ledger-panel .session-totals{display:flex;align-items:center;gap:12px;flex:0 0 auto}#mwi-idle-ledger-panel .session-totals>span{display:flex;align-items:baseline;gap:3px}#mwi-idle-ledger-panel .session-totals b{font-size:13px}#mwi-idle-ledger-panel .session-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:4px 10px 10px}#mwi-idle-ledger-panel .session-cols h4{font-size:12px;margin:9px 0 6px}#mwi-idle-ledger-panel .ledger-item{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(40px,auto);gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid #313b53;font-size:12px}#mwi-idle-ledger-panel .ledger-item small{text-align:right}#mwi-idle-ledger-panel [hidden]{display:none!important}@media(max-width:600px){#mwi-idle-ledger-panel .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
+    const style=document.createElement('style');style.textContent=`#mwi-idle-ledger-button{position:fixed;right:0;top:58%;z-index:9998;writing-mode:vertical-rl;padding:9px 4px;background:#232749;color:#8dddc6;border:1px solid #6ab3a3;border-right:0;border-radius:6px 0 0 6px;cursor:pointer;font:13px system-ui}#mwi-idle-ledger-panel{position:fixed;inset:0;z-index:100000;background:#0009;display:grid;place-items:center;color:#e7ebf6;font:13px system-ui}#mwi-idle-ledger-panel .ledger-dialog{width:min(870px,95vw);max-height:88vh;display:flex;flex-direction:column;border:1px solid #46516e;border-radius:10px;background:#1c213b;overflow:hidden;box-shadow:0 14px 50px #0009}#mwi-idle-ledger-panel header,#mwi-idle-ledger-panel nav,#mwi-idle-ledger-panel .ledger-toolbar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid #333b57;flex-wrap:wrap}#mwi-idle-ledger-panel header b{font-size:17px;flex:1}#mwi-idle-ledger-panel button,#mwi-idle-ledger-panel select,#mwi-idle-ledger-panel input{font:inherit;color:#dae2f5;background:#303959;border:1px solid #536181;border-radius:4px;padding:5px 9px}#mwi-idle-ledger-panel button{cursor:pointer}#mwi-idle-ledger-panel .selected{background:#477e72;color:#fff}#mwi-idle-ledger-panel .ledger-meta,#mwi-idle-ledger-panel footer{font-size:11px;color:#a5afc9;padding:7px 14px}#mwi-idle-ledger-panel .ledger-body{overflow:auto;padding:12px 14px;min-height:150px}#mwi-idle-ledger-panel .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}#mwi-idle-ledger-panel .metric{background:#262e49;padding:10px;border-radius:6px;display:grid;gap:6px}#mwi-idle-ledger-panel small,#mwi-idle-ledger-panel .ledger-note{color:#abb9d4}#mwi-idle-ledger-panel strong{font-size:20px}#mwi-idle-ledger-panel .positive{color:#8ee2b9}#mwi-idle-ledger-panel .negative{color:#f2a5a5}#mwi-idle-ledger-panel table{border-collapse:collapse;width:100%;font-size:12px}#mwi-idle-ledger-panel th,#mwi-idle-ledger-panel td{text-align:left;padding:7px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel th{color:#aebbd5;position:sticky;top:0;background:#242b44}#mwi-idle-ledger-panel summary{cursor:pointer;padding:12px 6px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel footer{border-top:1px solid #333b57}#mwi-idle-ledger-panel .ledger-session{border:1px solid #39445f;border-radius:6px;margin-bottom:5px;background:#202741}#mwi-idle-ledger-panel .session-header{display:grid;grid-template-columns:12px minmax(240px,1fr) 310px;align-items:center;column-gap:8px;padding:7px 10px;white-space:nowrap;list-style:none;border:0;overflow-x:auto;min-width:0;scrollbar-width:thin}#mwi-idle-ledger-panel .session-header::-webkit-details-marker{display:none}#mwi-idle-ledger-panel .session-header::before{content:'▸';color:#a5afc9;text-align:center}#mwi-idle-ledger-panel .ledger-session[open]>.session-header::before{content:'▾'}#mwi-idle-ledger-panel .ledger-session[open]>.session-header{border-bottom:1px solid #37425a}#mwi-idle-ledger-panel .session-main{display:grid;grid-template-columns:22px 94px minmax(0,1fr);align-items:center;gap:7px;min-width:0}#mwi-idle-ledger-panel .session-icon{display:block;width:22px;height:22px;flex:none}#mwi-idle-ledger-panel .session-icon-fallback{display:grid;place-items:center;color:#8da6c9;background:#303b58;border-radius:4px;font-size:14px}#mwi-idle-ledger-panel .session-main strong{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mwi-idle-ledger-panel .session-time{font-size:11px;color:#abb9d4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mwi-idle-ledger-panel .session-totals{display:grid;grid-template-columns:96px 96px 102px;gap:8px;align-items:center;justify-content:end;font-variant-numeric:tabular-nums}#mwi-idle-ledger-panel .session-totals>span{display:grid;grid-template-columns:31px minmax(0,1fr);align-items:baseline;gap:4px}#mwi-idle-ledger-panel .session-totals small{font-size:10px;text-align:left}#mwi-idle-ledger-panel .session-totals b{font-size:13px;text-align:right;white-space:nowrap}#mwi-idle-ledger-panel .session-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:4px 10px 10px}#mwi-idle-ledger-panel .session-cols h4{font-size:12px;margin:9px 0 6px}#mwi-idle-ledger-panel .ledger-item{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(40px,auto);gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid #313b53;font-size:12px}#mwi-idle-ledger-panel .ledger-item small{text-align:right}#mwi-idle-ledger-panel [hidden]{display:none!important}@media(max-width:600px){#mwi-idle-ledger-panel .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
     document.head?.append(style);const b=document.createElement('button');b.id='mwi-idle-ledger-button';b.textContent='挂机流水';b.onclick=open;document.body.append(b);
   }
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&panel)close();});
