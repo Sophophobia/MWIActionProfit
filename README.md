@@ -34,6 +34,17 @@ A Tampermonkey userscript for Milky Way Idle.
 - 市场价来自游戏定时发布的快照，排行顶部显示快照时间
 - 没有扣除茶和饮料的消耗；冷门物品成交量可能很小
 
+## 挂机流水 / Idle ledger
+
+独立脚本，不依赖行动预估插件。安装后刷新游戏，在线期间自动持续记录，不需要手动开始或结束。
+
+**[安装挂机流水 / Install idle ledger](https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-idle-ledger.user.js)**
+
+- 默认显示全部已记录流水；可切换最近 1 小时、8 小时、24 小时、7 天或 30 天的查看范围，筛选不会中断记录。
+- 按实际库存变化统计挂机获得和消耗的物品，并用市场快照估算净值。
+- 记录市场成交的时间、物品、数量和金额，标记成交金额的估算依据；单独记录钱包金币净变化，避免重复计入挂机收入。
+- 数据仅保存在本浏览器的 IndexedDB，不会上传角色流水，不自动删除；可导出 JSON。只记录安装并刷新后在线收到的服务器变化，缺价/部分成交金额为估算。第一版尚需实机验证。
+
 ## License
 
 MIT
