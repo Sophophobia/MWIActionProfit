@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [银河奶牛] 挂机流水
 // @namespace    mwi-idle-ledger
-// @version      0.1.2
+// @version      0.1.3
 // @homepageURL  https://github.com/Sophophobia/MWIActionProfit
 // @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-idle-ledger.user.js
 // @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-idle-ledger.user.js
@@ -27,7 +27,7 @@
   const itemKey = i => `${i.itemHrid}::${num(i.enhancementLevel) || 0}`;
   const splitKey = k => k.split('::');
   const tax = h => h === '/items/bag_of_10_cowbells' ? .18 : .04;
-  const relevant = new Set(['init_client_data', 'init_character_data', 'action_completed', 'actions_updated', 'battle_updated', 'items_updated', 'loot_opened', 'market_listings_updated']);
+  const relevant = new Set(['init_client_data', 'init_character_data', 'action_completed', 'actions_updated', 'battle_updated', 'items_updated', 'loot_opened', 'market_listings_updated', 'action_type_consumable_slots_updated', 'action_type_drink_slots_updated', 'drink_slots_updated', 'consumable_buffs_updated']);
   let clientData = null, rawClient = null, market = null, marketAt = 0;
   let current = null, activeSocket = null, status = '等待角色数据，请在安装后刷新游戏。';
   let dbPromise, panel, kind = 'actions', range = 'all', renderVersion = 0;
@@ -44,6 +44,10 @@
       this.queue = new Map((msg.characterActions || []).filter(a => a?.id != null && !a.isDone).map(a=>[String(a.id),a]));
       this.run = null;
       this.recentRuns = new Map();
+      this.drinkSlots = msg.actionTypeDrinkSlotsMap || {};
+      this.drinkSlotsAt = Date.now();
+      this.drinkPending = [];
+      this.drinkSignals = [];
       this.inventoryReady = Array.isArray(msg.characterItems);
       this.ordersReady = Array.isArray(msg.myMarketListings);
       for (const i of msg.characterItems || []) this.seedItem(i);
@@ -215,8 +219,76 @@
     if (!state.run || !state.queue.has(state.run.actionId)) return startRun(state,action,time);
     return null; // 延迟/并行消息不能把其他正在进行的行动错误结束。
   }
+  const DRINK_WINDOW=20000;
+  const DRINK_EVENTS=new Set(['action_type_consumable_slots_updated','action_type_drink_slots_updated','drink_slots_updated','consumable_buffs_updated']);
+  function runType(run) {
+    if(!run?.action)return null;
+    return clientData?.actionDetailMap?.[run.action]?.type ||
+      (run.action.startsWith('/actions/') ? '/action_types/'+run.action.split('/')[2] : null);
+  }
+  function assignedDrinks(state, run=state.run) {
+    return new Set((state.drinkSlots[runType(run)]||[]).filter(s=>s?.itemHrid).map(s=>s.itemHrid+'::0'));
+  }
+  function expireDrinks(state,time) {
+    state.drinkPending=state.drinkPending.filter(p=>time-p.time<=DRINK_WINDOW);
+    state.drinkSignals=state.drinkSignals.filter(p=>time-p.time<=DRINK_WINDOW);
+  }
+  function recordDrink(state,p) {
+    if(!p.run)return;
+    persist({character:state.character,time:p.time,type:'action',action:p.run.action,actionId:p.run.actionId,runId:p.run.runId,
+      changes:[{...p.change,drink:true}],source:'drink_consumption'});
+  }
+  function matchDrinks(state,time) {
+    expireDrinks(state,time);
+    for(let i=0;i<state.drinkPending.length;) {
+      const p=state.drinkPending[i];
+      const j=state.drinkSignals.findIndex(s=>s.key===p.change.key&&s.runId===p.run.runId&&Math.abs(s.time-p.time)<=DRINK_WINDOW);
+      if(j<0){i++;continue;}
+      state.drinkSignals.splice(j,1);state.drinkPending.splice(i,1);recordDrink(state,p);
+    }
+  }
+  function updateDrinkSlots(state,next,time) {
+    if(!next||typeof next!=='object')return;
+    const type=runType(state.run);
+    if(type) {
+      const old=state.drinkSlots[type]||[], fresh=next[type]||[];
+      for(const slot of fresh) {
+        if(!slot?.itemHrid||slot.isActive!==true)continue;
+        const prev=old.find(x=>x?.itemHrid===slot.itemHrid), duration=num(slot.duration);
+        const before=num(prev?.duration);
+        // Duration 是服务器报告的剩余纳秒数。只有激活或计时器确实重新充满才作为消耗线索。
+        const expected=before==null?null:Math.max(0,before-(time-state.drinkSlotsAt)*1e6);
+        const refreshed=prev?.isActive!==true || (duration!=null&&expected!=null&&duration-expected>3e9);
+        if(refreshed)state.drinkSignals.push({key:slot.itemHrid+'::0',runId:state.run.runId,time});
+      }
+    }
+    state.drinkSlots=next;state.drinkSlotsAt=time;
+    matchDrinks(state,time);
+  }
+  function trackSeparateDrinks(state,msg,changes,time) {
+    if(!state.run)return;
+    const assigned=assignedDrinks(state);
+    expireDrinks(state,time);
+    // 市场成交/挂单的物品变化不能算作茶水；市场消息可以作废尚待确认的扣减。
+    if(msg.type==='market_listings_updated') {
+      const keys=new Set((msg.endMarketListings||[]).filter(x=>x?.itemHrid).map(itemKey));
+      state.drinkPending=state.drinkPending.filter(p=>!keys.has(p.change.key));
+      return;
+    }
+    const negatives=changes.filter(c=>c.q<0&&assigned.has(c.key));
+    if(DRINK_EVENTS.has(msg.type)) {
+      for(const c of negatives) {
+        recordDrink(state,{run:state.run,time,change:c});
+        state.drinkSignals=state.drinkSignals.filter(x=>!(x.key===c.key&&x.runId===state.run.runId));
+      }
+    } else if(msg.type==='items_updated'&&changes.length&&changes.every(c=>c.q===-1&&assigned.has(c.key))) {
+      // 单独的库存更新须与该饮品的激活/续杯事件吻合才归入挂机，避免误算卖出。
+      for(const c of negatives)state.drinkPending.push({run:state.run,time,change:c});
+    }
+    matchDrinks(state,time);
+  }
   function ingest(msg, socket) {
-    if (!msg || !relevant.has(msg.type)) return;
+    if (!msg || (!relevant.has(msg.type) && !Array.isArray(msg.endCharacterItems))) return;
     if (msg.type === 'init_client_data') { setData(msg); return; }
     if (msg.type === 'init_character_data') {
       const state = new LedgerState(msg);
@@ -231,12 +303,20 @@
     const base = { character: current.character, time: Date.now() };
     if (msg.type==='actions_updated') { updateQueue(current,msg.endCharacterActions,base.time); }
     const changes = current.changes(msg.endCharacterItems);
+    if(msg.actionTypeDrinkSlotsMap)updateDrinkSlots(current,msg.actionTypeDrinkSlotsMap,base.time);
     if (msg.type === 'market_listings_updated') for (const fill of current.fills(msg.endMarketListings)) persist({ ...base, type: 'trade', ...fill });
     if (msg.type === 'action_completed' || (changes.length && (msg.type === 'battle_updated' || msg.type === 'loot_opened'))) {
       const completed=msg.endCharacterAction;
       const run=msg.type==='action_completed' ? runForCompletion(current,completed,base.time)
         : msg.type==='battle_updated' && /\/actions\/(combat|labyrinth)\//.test(current.run?.action||'') ? current.run : null;
       const action=completed?.actionHrid || msg.actionHrid || run?.action || (msg.type==='battle_updated'?'战斗':msg.type==='loot_opened'?'开箱':'未识别行动');
+      // 行动完成事件里的饮品扣减已经包含在库存增量中，不再额外记一笔。
+      if(run) {
+        const assigned=assignedDrinks(current,run);
+        for(const c of changes) if(c.q<0&&assigned.has(c.key)) {
+          current.drinkSignals=current.drinkSignals.filter(x=>!(x.key===c.key&&x.runId===run.runId));
+        }
+      }
       persist({ ...base, type:'action', action, actionId:completed?.id ?? run?.actionId ?? null, runId:run?.runId ?? null, changes });
       if (msg.type==='action_completed' && completed?.isDone===true && completed.id!=null) {
         const id=String(completed.id);
@@ -245,6 +325,7 @@
       }
     } else {
       // 金币钱包变化与市场成交是两个视角：不与成交额相加，避免重复统计挂单、领取、退款。
+      trackSeparateDrinks(current,msg,changes,base.time);
       const coin = changes.find(c => c.key === COIN + '::0');
       if (coin) persist({ ...base, type: 'wallet', delta: coin.q, source: msg.type });
     }
@@ -316,12 +397,28 @@
       g.count++;
       for (const c of r.changes||[]) {
         const v=g.items.get(c.key)||{gain:0,used:0};
-        if(c.q>0)v.gain+=c.q;else v.used-=c.q;
+        if(c.q>0)v.gain+=c.q;else {v.used-=c.q;if(c.drink)v.drink=(v.drink||0)-c.q;}
         g.items.set(c.key,v);
       }
     }
     for(const g of groups) if(g.key===liveRunId&&!g.hasEnd){g.live=true;g.end=Math.max(g.end,until);}
-    return groups.sort((a,b)=>b.start-a.start);
+    // 合并因刷新/更新插件而切开的连续相同行动。不同活动或明显的间隔必须保留；
+    // 炼金和强化的通用行动标识可能对应不同物品，不按名字合并。
+    const merged=[];
+    for(const g of groups.sort((a,b)=>a.start-b.start)) {
+      const prev=merged[merged.length-1];
+      if(prev&&prev.action===g.action&&g.start-prev.end<=2*60000&&
+        !/\/actions\/(alchemy|enhancing)\//.test(g.action)) {
+        prev.end=Math.max(prev.end,g.end);
+        prev.hasEnd=g.hasEnd;prev.live=prev.live||g.live;prev.count+=g.count;
+        for(const [key,v] of g.items) {
+          const total=prev.items.get(key)||{gain:0,used:0};
+          total.gain+=v.gain;total.used+=v.used;total.drink=(total.drink||0)+(v.drink||0);
+          prev.items.set(key,total);
+        }
+      }else merged.push(g);
+    }
+    return merged.reverse();
   }
   function valuation(items) {
     let gain = 0, used = 0, missing = 0;
@@ -359,16 +456,16 @@
   }
   function sideList(items,gain) {
     const qty=gain?'gain':'used';
-    const rows=[...items].filter(([,v])=>v[qty]>0).map(([key,v])=>({key,quantity:v[qty],price:quote(key,gain)}))
+    const rows=[...items].filter(([,v])=>v[qty]>0).map(([key,v])=>({key,quantity:v[qty],price:quote(key,gain),drink:!gain&&v.drink}))
       .sort((a,b)=>(b.price||0)*b.quantity-(a.price||0)*a.quantity);
-    return rows.length?rows.map(r=>'<div class="ledger-item"><span>'+esc(getName(r.key))+'</span><b class="'+(gain?'positive':'negative')+'">'+(gain?'+':'−')+exactNum(r.quantity)+'</b><small>'+(r.price==null?'缺价':'≈ '+fmt(r.quantity*r.price))+'</small></div>').join(''):'<div class="ledger-note">无记录</div>';
+    return rows.length?rows.map(r=>'<div class="ledger-item"><span>'+esc(getName(r.key))+(r.drink?' <small>饮品 ×'+exactNum(r.drink)+'</small>':'')+'</span><b class="'+(gain?'positive':'negative')+'">'+(gain?'+':'−')+exactNum(r.quantity)+'</b><small>'+(r.price==null?'缺价':'≈ '+fmt(r.quantity*r.price))+'</small></div>').join(''):'<div class="ledger-note">无记录</div>';
   }
   function timelineCards(groups) {
     if(!groups.length)return '当前查看范围没有挂机流水。';
     return groups.map(g=>{
       const v=valuation(g.items);
-      const hint=g.live?'进行中':g.hasStart&&g.hasEnd?'已结束':'按已记录消息估算';
-      return '<article class="ledger-session"><div class="session-header"><div><strong>'+esc(getName(g.action))+'</strong><span class="ledger-note">'+esc(timeRange(g.start,g.end))+' · '+esc(elapsed(g.start,g.end))+' · '+hint+'</span></div><div class="session-net"><small>净值估算'+(v.missing?'（缺价）':'')+'</small><b class="'+(v.gain-v.used>=0?'positive':'negative')+'">'+signed(v.gain-v.used)+'</b></div></div><div class="session-cols"><div><h4 class="positive">收获 · '+fmt(v.gain)+'</h4>'+sideList(g.items,true)+'</div><div><h4 class="negative">消耗 / 支出 · '+fmt(v.used)+'</h4>'+sideList(g.items,false)+'</div></div></article>';
+      const hint=g.live?(g.hasStart?'进行中':'进行中 · 起点估算'):g.hasStart&&g.hasEnd?'已结束':'按已记录消息估算';
+      return '<article class="ledger-session"><div class="session-header"><div><strong>'+esc(getName(g.action))+'</strong><span class="ledger-note">'+esc(timeRange(g.start,g.end))+' · '+esc(elapsed(g.start,g.end))+' · '+hint+'</span></div><div class="session-totals"><div><small>收获</small><b class="positive">'+fmt(v.gain)+'</b></div><div><small>支出</small><b class="negative">'+fmt(v.used)+'</b></div><div><small>净值估算'+(v.missing?'（缺价）':'')+'</small><b class="'+(v.gain-v.used>=0?'positive':'negative')+'">'+signed(v.gain-v.used)+'</b></div></div></div><div class="session-cols"><div><h4 class="positive">收获</h4>'+sideList(g.items,true)+'</div><div><h4 class="negative">消耗 / 支出</h4>'+sideList(g.items,false)+'</div></div></article>';
     }).join('');
   }
   async function render() {
@@ -402,7 +499,7 @@
   function open() {
     if (panel) { close(); return; }
     panel=document.createElement('div'); panel.id='mwi-idle-ledger-panel';
-    panel.innerHTML=`<div class="ledger-dialog" role="dialog" aria-label="挂机流水"><header><b>挂机流水</b><button data-act="refresh">刷新</button><button data-act="export">导出 JSON</button><button data-act="close">×</button></header><div class="ledger-toolbar"><select data-role="range"><option value="all">全部流水</option><option value="24">最近24小时</option><option value="1">最近1小时</option><option value="8">最近8小时</option><option value="168">最近7天</option><option value="720">最近30天</option></select></div><div class="ledger-meta"></div><nav><button data-kind="summary">总览</button><button data-kind="actions">挂机时间线</button><button data-kind="trades">市场交易</button><button data-kind="wallet">金币流水</button></nav><div class="ledger-body">加载中…</div><footer>安装并刷新后自动记录；切换查看范围不会影响记录。流水保存在本浏览器，不自动删除。</footer></div>`;
+    panel.innerHTML=`<div class="ledger-dialog" role="dialog" aria-label="挂机流水"><header><b>挂机流水</b><button data-act="refresh">刷新</button><button data-act="export">导出 JSON</button><button data-act="close">×</button></header><div class="ledger-toolbar"><select data-role="range"><option value="all">全部流水</option><option value="24">最近24小时</option><option value="1">最近1小时</option><option value="8">最近8小时</option><option value="168">最近7天</option><option value="720">最近30天</option></select></div><div class="ledger-meta"></div><nav><button data-kind="summary">总览</button><button data-kind="actions">挂机时间线</button><button data-kind="trades">市场交易</button><button data-kind="wallet">金币流水</button></nav><div class="ledger-body">加载中…</div><footer>安装并刷新后自动记录；切换查看范围不会影响记录。流水保存在本浏览器，不自动删除。茶水仅计入收到并可确认的实际扣减，旧记录不补算。</footer></div>`;
     document.body.append(panel); panel.querySelector('[data-role=range]').value=range;
     function tabs(){panel.querySelectorAll('[data-kind]').forEach(b=>b.classList.toggle('selected', b.dataset.kind===kind));} tabs();
     panel.addEventListener('click',e=>{
@@ -417,7 +514,7 @@
   }
   function mount() {
     if(!document.body || document.getElementById('mwi-idle-ledger-button'))return;
-    const style=document.createElement('style');style.textContent=`#mwi-idle-ledger-button{position:fixed;right:0;top:58%;z-index:9998;writing-mode:vertical-rl;padding:9px 4px;background:#232749;color:#8dddc6;border:1px solid #6ab3a3;border-right:0;border-radius:6px 0 0 6px;cursor:pointer;font:13px system-ui}#mwi-idle-ledger-panel{position:fixed;inset:0;z-index:100000;background:#0009;display:grid;place-items:center;color:#e7ebf6;font:13px system-ui}#mwi-idle-ledger-panel .ledger-dialog{width:min(870px,95vw);max-height:88vh;display:flex;flex-direction:column;border:1px solid #46516e;border-radius:10px;background:#1c213b;overflow:hidden;box-shadow:0 14px 50px #0009}#mwi-idle-ledger-panel header,#mwi-idle-ledger-panel nav,#mwi-idle-ledger-panel .ledger-toolbar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid #333b57;flex-wrap:wrap}#mwi-idle-ledger-panel header b{font-size:17px;flex:1}#mwi-idle-ledger-panel button,#mwi-idle-ledger-panel select,#mwi-idle-ledger-panel input{font:inherit;color:#dae2f5;background:#303959;border:1px solid #536181;border-radius:4px;padding:5px 9px}#mwi-idle-ledger-panel button{cursor:pointer}#mwi-idle-ledger-panel .selected{background:#477e72;color:#fff}#mwi-idle-ledger-panel .ledger-meta,#mwi-idle-ledger-panel footer{font-size:11px;color:#a5afc9;padding:7px 14px}#mwi-idle-ledger-panel .ledger-body{overflow:auto;padding:12px 14px;min-height:150px}#mwi-idle-ledger-panel .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}#mwi-idle-ledger-panel .metric{background:#262e49;padding:10px;border-radius:6px;display:grid;gap:6px}#mwi-idle-ledger-panel small,#mwi-idle-ledger-panel .ledger-note{color:#abb9d4}#mwi-idle-ledger-panel strong{font-size:20px}#mwi-idle-ledger-panel .positive{color:#8ee2b9}#mwi-idle-ledger-panel .negative{color:#f2a5a5}#mwi-idle-ledger-panel table{border-collapse:collapse;width:100%;font-size:12px}#mwi-idle-ledger-panel th,#mwi-idle-ledger-panel td{text-align:left;padding:7px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel th{color:#aebbd5;position:sticky;top:0;background:#242b44}#mwi-idle-ledger-panel summary{cursor:pointer;padding:12px 6px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel footer{border-top:1px solid #333b57}#mwi-idle-ledger-panel .ledger-session{border:1px solid #39445f;border-radius:7px;margin-bottom:9px;padding:10px;background:#202741}#mwi-idle-ledger-panel .session-header{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid #37425a;padding-bottom:8px}#mwi-idle-ledger-panel .session-header>div{display:grid;gap:3px}#mwi-idle-ledger-panel .session-header strong{font-size:15px}#mwi-idle-ledger-panel .session-net{text-align:right;white-space:nowrap}#mwi-idle-ledger-panel .session-net b{font-size:17px}#mwi-idle-ledger-panel .session-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}#mwi-idle-ledger-panel .session-cols h4{font-size:12px;margin:9px 0 6px}#mwi-idle-ledger-panel .ledger-item{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(40px,auto);gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid #313b53;font-size:12px}#mwi-idle-ledger-panel .ledger-item small{text-align:right}#mwi-idle-ledger-panel [hidden]{display:none!important}@media(max-width:600px){#mwi-idle-ledger-panel .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
+    const style=document.createElement('style');style.textContent=`#mwi-idle-ledger-button{position:fixed;right:0;top:58%;z-index:9998;writing-mode:vertical-rl;padding:9px 4px;background:#232749;color:#8dddc6;border:1px solid #6ab3a3;border-right:0;border-radius:6px 0 0 6px;cursor:pointer;font:13px system-ui}#mwi-idle-ledger-panel{position:fixed;inset:0;z-index:100000;background:#0009;display:grid;place-items:center;color:#e7ebf6;font:13px system-ui}#mwi-idle-ledger-panel .ledger-dialog{width:min(870px,95vw);max-height:88vh;display:flex;flex-direction:column;border:1px solid #46516e;border-radius:10px;background:#1c213b;overflow:hidden;box-shadow:0 14px 50px #0009}#mwi-idle-ledger-panel header,#mwi-idle-ledger-panel nav,#mwi-idle-ledger-panel .ledger-toolbar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid #333b57;flex-wrap:wrap}#mwi-idle-ledger-panel header b{font-size:17px;flex:1}#mwi-idle-ledger-panel button,#mwi-idle-ledger-panel select,#mwi-idle-ledger-panel input{font:inherit;color:#dae2f5;background:#303959;border:1px solid #536181;border-radius:4px;padding:5px 9px}#mwi-idle-ledger-panel button{cursor:pointer}#mwi-idle-ledger-panel .selected{background:#477e72;color:#fff}#mwi-idle-ledger-panel .ledger-meta,#mwi-idle-ledger-panel footer{font-size:11px;color:#a5afc9;padding:7px 14px}#mwi-idle-ledger-panel .ledger-body{overflow:auto;padding:12px 14px;min-height:150px}#mwi-idle-ledger-panel .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}#mwi-idle-ledger-panel .metric{background:#262e49;padding:10px;border-radius:6px;display:grid;gap:6px}#mwi-idle-ledger-panel small,#mwi-idle-ledger-panel .ledger-note{color:#abb9d4}#mwi-idle-ledger-panel strong{font-size:20px}#mwi-idle-ledger-panel .positive{color:#8ee2b9}#mwi-idle-ledger-panel .negative{color:#f2a5a5}#mwi-idle-ledger-panel table{border-collapse:collapse;width:100%;font-size:12px}#mwi-idle-ledger-panel th,#mwi-idle-ledger-panel td{text-align:left;padding:7px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel th{color:#aebbd5;position:sticky;top:0;background:#242b44}#mwi-idle-ledger-panel summary{cursor:pointer;padding:12px 6px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel footer{border-top:1px solid #333b57}#mwi-idle-ledger-panel .ledger-session{border:1px solid #39445f;border-radius:7px;margin-bottom:9px;padding:10px;background:#202741}#mwi-idle-ledger-panel .session-header{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid #37425a;padding-bottom:8px}#mwi-idle-ledger-panel .session-header>div{display:grid;gap:3px}#mwi-idle-ledger-panel .session-header strong{font-size:15px}#mwi-idle-ledger-panel .session-totals{display:flex!important;gap:16px!important;flex-wrap:wrap;justify-content:flex-end;text-align:right;white-space:nowrap}#mwi-idle-ledger-panel .session-totals>div{display:grid;gap:3px}#mwi-idle-ledger-panel .session-totals b{font-size:16px}#mwi-idle-ledger-panel .session-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}#mwi-idle-ledger-panel .session-cols h4{font-size:12px;margin:9px 0 6px}#mwi-idle-ledger-panel .ledger-item{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(40px,auto);gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid #313b53;font-size:12px}#mwi-idle-ledger-panel .ledger-item small{text-align:right}#mwi-idle-ledger-panel [hidden]{display:none!important}@media(max-width:600px){#mwi-idle-ledger-panel .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
     document.head?.append(style);const b=document.createElement('button');b.id='mwi-idle-ledger-button';b.textContent='挂机流水';b.onclick=open;document.body.append(b);
   }
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&panel)close();});
