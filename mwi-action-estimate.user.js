@@ -5,7 +5,7 @@
 // @homepageURL  https://github.com/Sophophobia/MWIActionProfit
 // @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-action-estimate.user.js
 // @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-action-estimate.user.js
-// @version      0.2.14
+// @version      0.2.15
 // @description  在行动详情面板里显示做完后技能等级、产出总价和每小时入账；另有全部行动的每小时收益排行
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
@@ -1044,7 +1044,8 @@
         const sortCol = { value: 3, net: 4, xp: 5 }[rankPref.sort];
         const td = (v, i, extra = '') => `<td style="padding:4px 8px;text-align:${i >= 3 ? 'right' : 'left'};${i === sortCol ? `color:${CONFIG.color};font-weight:bold;` : ''}${extra}">${v}</td>`;
         const trs = rows.map((r, idx) => {
-            // 多产出行动（如永恒神圣奶牛）展示全部主要产物，而非只显示第一个。\n            const icon = sprite ? r.icons.map(id => `<svg width="20" height="20" style="vertical-align:middle;margin-right:3px;"><use href="${esc(sprite)}#${esc(id)}"></use></svg>`).join('') : '';
+            // 多产出行动（如永恒神圣奶牛）展示全部主要产物，而非只显示第一个。
+            const icon = sprite ? r.icons.map(id => `<svg width="20" height="20" style="vertical-align:middle;margin-right:3px;"><use href="${esc(sprite)}#${esc(id)}"></use></svg>`).join('') : '';
             const lvTxt = `Lv.${r.req}` + (r.lv != null ? ` <span style="color:#888">(${r.lv})</span>` : '');
             return `<tr style="${r.can === false ? 'opacity:.45;' : ''}border-top:1px solid #2c3050;">`
                 + td(idx + 1, 0, 'color:#888;')
