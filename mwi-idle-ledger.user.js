@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [银河奶牛] 挂机流水
 // @namespace    mwi-idle-ledger
-// @version      0.1.3
+// @version      0.1.4
 // @homepageURL  https://github.com/Sophophobia/MWIActionProfit
 // @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-idle-ledger.user.js
 // @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-idle-ledger.user.js
@@ -34,6 +34,17 @@
   let storageFailed = false;
   const pending = new Set();
   const nameCache = new Map();
+  const expandedSessions = new Set();
+  let gameI18n=null, zhNames={}, translationLoading=false, translationChecked=false;
+  const isChinese=value=>typeof value==='string'&&/[一-龥]/.test(value);
+  const knownNames={
+    'Ice Sorcerer':'冰霜巫师','Cow':'奶牛','Crimson Cow':'绛红奶牛','Holy Cheese':'神圣奶酪',
+    'items_updated':'库存变化','market_listings_updated':'市场订单更新','action_completed':'行动完成',
+    'loot_opened':'开箱','battle_updated':'战斗','drink_consumption':'饮品消耗',
+    'actions_updated':'行动队列更新','consumable_buffs_updated':'消耗品加成更新',
+    'action_type_consumable_slots_updated':'消耗品栏更新','action_type_drink_slots_updated':'饮品栏更新',
+    'drink_slots_updated':'饮品栏更新'
+  };
 
   // 使用服务器发来的最终数量，而不是把最终数量误当作本次获得数量。
   class LedgerState {
@@ -151,10 +162,75 @@
     const p = market?.[h]?.[e]; const value = num(gain ? p?.b : p?.a);
     return value != null && value > 0 ? (gain ? Math.floor(value * (1 - tax(h))) : value) : null;
   }
+  function loadTranslationAssets() {
+    if(translationLoading||translationChecked||gameI18n)return;
+    const sources=[...(document.scripts||[])].map(x=>x.src).filter(u=>u&&u.startsWith(location.origin+'/')&&u.split('?')[0].endsWith('.js'));
+    if(!sources.length)return;
+    const signature=sources.join('|');
+    try {
+      const cached=JSON.parse(localStorage.getItem('mwi_idle_ledger_zh_names_v1')||'null');
+      if(cached?.signature===signature&&cached.map){Object.assign(zhNames,cached.map);translationChecked=true;return;}
+    }catch{}
+    translationLoading=true;
+    (async()=>{
+      const map={};
+      for(const url of sources)try {
+        const r=await fetch(url);if(!r.ok)continue;
+        const src=await r.text(),re=/"(\/(?:items|actions|monsters|combat_monsters|action_types)\/[a-z0-9_\/]+)"\s*:\s*"((?:[^"\\]|\\.){1,180}?)"/g;let m;
+        while((m=re.exec(src))) {
+          let v;try{v=JSON.parse('"'+m[2]+'"');}catch{continue;}
+          if(isChinese(v)&&(!map[m[1]]||v.length<map[m[1]].length))map[m[1]]=v;
+        }
+      }catch{}
+      Object.assign(zhNames,map);translationChecked=true;translationLoading=false;
+      if(Object.keys(map).length)try{localStorage.setItem('mwi_idle_ledger_zh_names_v1',JSON.stringify({signature,map}));}catch{}
+      if(panel)render();
+    })();
+  }
+  function prepareTranslations() {
+    try {
+      const saved=JSON.parse(localStorage.getItem('mwi_action_estimate_zh_names_v2')||'null');
+      if(saved?.map)zhNames={...saved.map,...zhNames};
+    }catch{}
+    if(gameI18n)return;
+    try {
+      const el=document.querySelector('[class^="GamePage"]')||document.getElementById('root');
+      const root=document.getElementById('root'), stack=[];
+      const k=el&&Object.getOwnPropertyNames(el).find(x=>x.startsWith('__reactFiber$')||x.startsWith('__reactContainer$'));
+      if(k)for(let f=el[k];f;f=f.return)stack.push(f);
+      const rootFiber=root?._reactRootContainer?.current||root?._reactRootContainer?._internalRoot?.current;
+      if(rootFiber)stack.push(rootFiber);
+      const visited=new Set();
+      for(let n=0;stack.length&&n<5000;n++) {
+        const f=stack.pop();if(!f||visited.has(f))continue;visited.add(f);
+        const options=[f.memoizedProps?.i18n,f.memoizedProps?.value?.i18n,f.stateNode?.props?.i18n];
+        gameI18n=options.find(x=>typeof x?.t==='function')||null;if(gameI18n)return;
+        if(f.child)stack.push(f.child);if(f.sibling)stack.push(f.sibling);
+      }
+    }catch{}
+    loadTranslationAssets();
+  }
+  function translationFor(id) {
+    const tail=id.split('/').pop();
+    let keys=[];
+    if(id.startsWith('/items/'))keys=[['itemNames',id]];
+    else if(id.startsWith('/monsters/')||id.startsWith('/combat_monsters/'))keys=[['monsterNames',id]];
+    else if(id.startsWith('/actions/'))keys=[['actionNames',id],['monsterNames','/monsters/'+tail],['monsterNames','/combat_monsters/'+tail],['itemNames','/items/'+tail]];
+    for(const [ns,key] of keys) {
+      if(gameI18n)for(const lng of [undefined,'zh','zh-CN']) {
+        try{const value=gameI18n.t(ns+'.'+key,lng?{lng}:{});if(isChinese(value))return value;}catch{}
+      }
+      if(isChinese(zhNames[key]))return zhNames[key];
+    }
+    return null;
+  }
   function getName(h) {
     const [id, enhancement] = splitKey(h);
-    const name = nameCache.get(id) || clientData?.itemDetailMap?.[id]?.name || clientData?.actionDetailMap?.[id]?.name || id.split('/').pop()?.replace(/_/g, ' ');
-    return (name || h) + (Number(enhancement) ? ` +${enhancement}` : '');
+    const original=clientData?.itemDetailMap?.[id]?.name||clientData?.actionDetailMap?.[id]?.name;
+    const tail=id.split('/').pop()?.replace(/_/g,' ');
+    const normalized=tail?.split(' ').map(w=>w.charAt(0).toUpperCase()+w.slice(1)).join(' ');
+    const name=translationFor(id)||nameCache.get(id)||knownNames[original]||knownNames[id]||knownNames[normalized]||original||tail;
+    return (name||h)+(Number(enhancement)?' +'+enhancement:'');
   }
   function learnVisibleNames() {
     if (!document.body) return;
@@ -317,7 +393,7 @@
           current.drinkSignals=current.drinkSignals.filter(x=>!(x.key===c.key&&x.runId===run.runId));
         }
       }
-      persist({ ...base, type:'action', action, actionId:completed?.id ?? run?.actionId ?? null, runId:run?.runId ?? null, changes });
+      if(changes.length)persist({ ...base, type:'action', action, actionId:completed?.id ?? run?.actionId ?? null, runId:run?.runId ?? null, changes });
       if (msg.type==='action_completed' && completed?.isDone===true && completed.id!=null) {
         const id=String(completed.id);
         current.queue.delete(id);
@@ -418,7 +494,7 @@
         }
       }else merged.push(g);
     }
-    return merged.reverse();
+    return merged.filter(g=>[...g.items.values()].some(v=>v.gain>0||v.used>0)).reverse();
   }
   function valuation(items) {
     let gain = 0, used = 0, missing = 0;
@@ -432,7 +508,7 @@
   const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const fmt = x => x == null ? '—' : Math.abs(x) >= 1e9 ? (x/1e9).toFixed(2)+'B' : Math.abs(x) >= 1e6 ? (x/1e6).toFixed(2)+'M' : Math.abs(x) >= 1e3 ? (x/1e3).toFixed(2)+'K' : Math.round(x).toLocaleString();
   const exactNum = n => Number(n || 0).toLocaleString();
-  const date = t => new Date(t).toLocaleString();
+  const date = t => new Date(t).toLocaleString('zh-CN',{hour12:false});
   const signed = n => (n > 0 ? '+' : '') + fmt(n);
   function dates() {
     const now = Date.now();
@@ -465,14 +541,16 @@
     return groups.map(g=>{
       const v=valuation(g.items);
       const hint=g.live?(g.hasStart?'进行中':'进行中 · 起点估算'):g.hasStart&&g.hasEnd?'已结束':'按已记录消息估算';
-      return '<article class="ledger-session"><div class="session-header"><div><strong>'+esc(getName(g.action))+'</strong><span class="ledger-note">'+esc(timeRange(g.start,g.end))+' · '+esc(elapsed(g.start,g.end))+' · '+hint+'</span></div><div class="session-totals"><div><small>收获</small><b class="positive">'+fmt(v.gain)+'</b></div><div><small>支出</small><b class="negative">'+fmt(v.used)+'</b></div><div><small>净值估算'+(v.missing?'（缺价）':'')+'</small><b class="'+(v.gain-v.used>=0?'positive':'negative')+'">'+signed(v.gain-v.used)+'</b></div></div></div><div class="session-cols"><div><h4 class="positive">收获</h4>'+sideList(g.items,true)+'</div><div><h4 class="negative">消耗 / 支出</h4>'+sideList(g.items,false)+'</div></div></article>';
+      const name=esc(getName(g.action)), time=esc(timeRange(g.start,g.end)), duration=esc(elapsed(g.start,g.end));
+      const key=esc(g.key), isOpen=expandedSessions.has(g.key);
+      return '<details class="ledger-session" data-session-key="'+key+'"'+(isOpen?' open':'')+'><summary class="session-header"><span class="session-main"><strong title="'+name+'">'+name+'</strong><span class="session-time" title="'+time+' · '+duration+' · '+hint+'">'+time+' · '+duration+' · '+hint+'</span></span><span class="session-totals"><span><small>收获</small> <b class="positive">'+fmt(v.gain)+'</b></span><span><small>支出</small> <b class="negative">'+fmt(v.used)+'</b></span><span><small>净值'+(v.missing?'（缺价）':'')+'</small> <b class="'+(v.gain-v.used>=0?'positive':'negative')+'">'+signed(v.gain-v.used)+'</b></span></span></summary><div class="session-cols"><div><h4 class="positive">收获</h4>'+sideList(g.items,true)+'</div><div><h4 class="negative">消耗 / 支出</h4>'+sideList(g.items,false)+'</div></div></details>';
     }).join('');
   }
   async function render() {
     if (!panel) return;
     const marker = ++renderVersion, body = panel.querySelector('.ledger-body'), meta = panel.querySelector('.ledger-meta');
     if (!current) { body.textContent = status; return; }
-    refreshData(); learnVisibleNames();
+    refreshData(); learnVisibleNames(); prepareTranslations();
     const [start,end] = dates(); if (start > end) { body.textContent='开始时间必须早于结束时间。'; return; }
     let rows; try { rows = await query(current.character,start,end); } catch(e) { body.textContent='读取失败：'+e.message; return; }
     if (!panel || marker !== renderVersion) return;
@@ -481,7 +559,10 @@
     if (kind === 'summary') {
       body.innerHTML = `<div class="metrics">${metric('挂机产值（估算）',fmt(v.gain),'positive')}${metric('挂机消耗（估算）',fmt(v.used),'negative')}${metric('挂机净值（估算）',signed(v.gain-v.used))}${metric('市场买入（成交估算）',fmt(s.bought),'negative')}${metric('市场卖出（含估算）',fmt(s.sold),'positive')}${metric('钱包金币变化',signed(s.wallet))}</div><p class="ledger-note">${marketAt ? '按当前市场快照估值：'+esc(date(marketAt)) : '市场价格尚未加载'}${v.missing ? ` · ${v.missing} 项缺价，合计不完整` : ''}。市场成交与钱包变化不重复计入挂机净值。</p>${itemTable(s.items)}`;
     } else if (kind === 'actions') {
+      const scroll=body.scrollTop;
+      body.querySelectorAll('details[data-session-key]').forEach(d=>{if(d.open)expandedSessions.add(d.dataset.sessionKey);else expandedSessions.delete(d.dataset.sessionKey);});
       body.innerHTML=timelineCards(buildTimeline(rows,current.run?.runId,end));
+      body.scrollTop=scroll;
     } else if (kind === 'trades') {
       body.innerHTML = `<p class="ledger-note">成交额优先使用卖单待领取金币正增量，否则按订单单价估算；买单可能以更优价格成交。挂单未成交、领取和退款不重复算成交。</p>`+table(['收到时间','类型','物品','成交数量','订单单价','金额','依据'],s.trades.slice().reverse().map(r=>[esc(date(r.time)),r.sell?'<span class="positive">卖出</span>':'<span class="negative">买入</span>',esc(getName(r.key)),exactNum(r.quantity),exactNum(r.price),exactNum(r.amount),r.exact?'待领取金币增量':'估算']));
     } else {
@@ -509,12 +590,16 @@
       if(b.dataset.act==='refresh'){refreshMarket().finally(render);return;}
       if(b.dataset.act==='export'){exportRows().catch(e=>{if(panel)panel.querySelector('.ledger-meta').textContent='导出失败：'+e.message;});return;}
     });
+    panel.addEventListener('toggle',e=>{
+      const d=e.target;if(!d?.dataset?.sessionKey)return;
+      if(d.open)expandedSessions.add(d.dataset.sessionKey);else expandedSessions.delete(d.dataset.sessionKey);
+    },true);
     panel.addEventListener('change',e=>{if(e.target.dataset.role==='range'){range=e.target.value;render();}});
     render(); refreshMarket().then(render);
   }
   function mount() {
     if(!document.body || document.getElementById('mwi-idle-ledger-button'))return;
-    const style=document.createElement('style');style.textContent=`#mwi-idle-ledger-button{position:fixed;right:0;top:58%;z-index:9998;writing-mode:vertical-rl;padding:9px 4px;background:#232749;color:#8dddc6;border:1px solid #6ab3a3;border-right:0;border-radius:6px 0 0 6px;cursor:pointer;font:13px system-ui}#mwi-idle-ledger-panel{position:fixed;inset:0;z-index:100000;background:#0009;display:grid;place-items:center;color:#e7ebf6;font:13px system-ui}#mwi-idle-ledger-panel .ledger-dialog{width:min(870px,95vw);max-height:88vh;display:flex;flex-direction:column;border:1px solid #46516e;border-radius:10px;background:#1c213b;overflow:hidden;box-shadow:0 14px 50px #0009}#mwi-idle-ledger-panel header,#mwi-idle-ledger-panel nav,#mwi-idle-ledger-panel .ledger-toolbar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid #333b57;flex-wrap:wrap}#mwi-idle-ledger-panel header b{font-size:17px;flex:1}#mwi-idle-ledger-panel button,#mwi-idle-ledger-panel select,#mwi-idle-ledger-panel input{font:inherit;color:#dae2f5;background:#303959;border:1px solid #536181;border-radius:4px;padding:5px 9px}#mwi-idle-ledger-panel button{cursor:pointer}#mwi-idle-ledger-panel .selected{background:#477e72;color:#fff}#mwi-idle-ledger-panel .ledger-meta,#mwi-idle-ledger-panel footer{font-size:11px;color:#a5afc9;padding:7px 14px}#mwi-idle-ledger-panel .ledger-body{overflow:auto;padding:12px 14px;min-height:150px}#mwi-idle-ledger-panel .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}#mwi-idle-ledger-panel .metric{background:#262e49;padding:10px;border-radius:6px;display:grid;gap:6px}#mwi-idle-ledger-panel small,#mwi-idle-ledger-panel .ledger-note{color:#abb9d4}#mwi-idle-ledger-panel strong{font-size:20px}#mwi-idle-ledger-panel .positive{color:#8ee2b9}#mwi-idle-ledger-panel .negative{color:#f2a5a5}#mwi-idle-ledger-panel table{border-collapse:collapse;width:100%;font-size:12px}#mwi-idle-ledger-panel th,#mwi-idle-ledger-panel td{text-align:left;padding:7px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel th{color:#aebbd5;position:sticky;top:0;background:#242b44}#mwi-idle-ledger-panel summary{cursor:pointer;padding:12px 6px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel footer{border-top:1px solid #333b57}#mwi-idle-ledger-panel .ledger-session{border:1px solid #39445f;border-radius:7px;margin-bottom:9px;padding:10px;background:#202741}#mwi-idle-ledger-panel .session-header{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid #37425a;padding-bottom:8px}#mwi-idle-ledger-panel .session-header>div{display:grid;gap:3px}#mwi-idle-ledger-panel .session-header strong{font-size:15px}#mwi-idle-ledger-panel .session-totals{display:flex!important;gap:16px!important;flex-wrap:wrap;justify-content:flex-end;text-align:right;white-space:nowrap}#mwi-idle-ledger-panel .session-totals>div{display:grid;gap:3px}#mwi-idle-ledger-panel .session-totals b{font-size:16px}#mwi-idle-ledger-panel .session-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}#mwi-idle-ledger-panel .session-cols h4{font-size:12px;margin:9px 0 6px}#mwi-idle-ledger-panel .ledger-item{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(40px,auto);gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid #313b53;font-size:12px}#mwi-idle-ledger-panel .ledger-item small{text-align:right}#mwi-idle-ledger-panel [hidden]{display:none!important}@media(max-width:600px){#mwi-idle-ledger-panel .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
+    const style=document.createElement('style');style.textContent=`#mwi-idle-ledger-button{position:fixed;right:0;top:58%;z-index:9998;writing-mode:vertical-rl;padding:9px 4px;background:#232749;color:#8dddc6;border:1px solid #6ab3a3;border-right:0;border-radius:6px 0 0 6px;cursor:pointer;font:13px system-ui}#mwi-idle-ledger-panel{position:fixed;inset:0;z-index:100000;background:#0009;display:grid;place-items:center;color:#e7ebf6;font:13px system-ui}#mwi-idle-ledger-panel .ledger-dialog{width:min(870px,95vw);max-height:88vh;display:flex;flex-direction:column;border:1px solid #46516e;border-radius:10px;background:#1c213b;overflow:hidden;box-shadow:0 14px 50px #0009}#mwi-idle-ledger-panel header,#mwi-idle-ledger-panel nav,#mwi-idle-ledger-panel .ledger-toolbar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid #333b57;flex-wrap:wrap}#mwi-idle-ledger-panel header b{font-size:17px;flex:1}#mwi-idle-ledger-panel button,#mwi-idle-ledger-panel select,#mwi-idle-ledger-panel input{font:inherit;color:#dae2f5;background:#303959;border:1px solid #536181;border-radius:4px;padding:5px 9px}#mwi-idle-ledger-panel button{cursor:pointer}#mwi-idle-ledger-panel .selected{background:#477e72;color:#fff}#mwi-idle-ledger-panel .ledger-meta,#mwi-idle-ledger-panel footer{font-size:11px;color:#a5afc9;padding:7px 14px}#mwi-idle-ledger-panel .ledger-body{overflow:auto;padding:12px 14px;min-height:150px}#mwi-idle-ledger-panel .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}#mwi-idle-ledger-panel .metric{background:#262e49;padding:10px;border-radius:6px;display:grid;gap:6px}#mwi-idle-ledger-panel small,#mwi-idle-ledger-panel .ledger-note{color:#abb9d4}#mwi-idle-ledger-panel strong{font-size:20px}#mwi-idle-ledger-panel .positive{color:#8ee2b9}#mwi-idle-ledger-panel .negative{color:#f2a5a5}#mwi-idle-ledger-panel table{border-collapse:collapse;width:100%;font-size:12px}#mwi-idle-ledger-panel th,#mwi-idle-ledger-panel td{text-align:left;padding:7px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel th{color:#aebbd5;position:sticky;top:0;background:#242b44}#mwi-idle-ledger-panel summary{cursor:pointer;padding:12px 6px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel footer{border-top:1px solid #333b57}#mwi-idle-ledger-panel .ledger-session{border:1px solid #39445f;border-radius:6px;margin-bottom:5px;background:#202741}#mwi-idle-ledger-panel .session-header{display:flex;align-items:center;gap:9px;padding:9px 10px;white-space:nowrap;list-style:none;border:0;overflow-x:auto;min-width:0;scrollbar-width:thin}#mwi-idle-ledger-panel .session-header::-webkit-details-marker{display:none}#mwi-idle-ledger-panel .session-header::before{content:'▸';color:#a5afc9;flex:0 0 auto}#mwi-idle-ledger-panel .ledger-session[open]>.session-header::before{content:'▾'}#mwi-idle-ledger-panel .ledger-session[open]>.session-header{border-bottom:1px solid #37425a}#mwi-idle-ledger-panel .session-main{display:flex;align-items:center;gap:9px;min-width:max-content;flex:1}#mwi-idle-ledger-panel .session-main strong{font-size:13px}#mwi-idle-ledger-panel .session-time{font-size:11px;color:#abb9d4}#mwi-idle-ledger-panel .session-totals{display:flex;align-items:center;gap:12px;flex:0 0 auto}#mwi-idle-ledger-panel .session-totals>span{display:flex;align-items:baseline;gap:3px}#mwi-idle-ledger-panel .session-totals b{font-size:13px}#mwi-idle-ledger-panel .session-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:4px 10px 10px}#mwi-idle-ledger-panel .session-cols h4{font-size:12px;margin:9px 0 6px}#mwi-idle-ledger-panel .ledger-item{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(40px,auto);gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid #313b53;font-size:12px}#mwi-idle-ledger-panel .ledger-item small{text-align:right}#mwi-idle-ledger-panel [hidden]{display:none!important}@media(max-width:600px){#mwi-idle-ledger-panel .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
     document.head?.append(style);const b=document.createElement('button');b.id='mwi-idle-ledger-button';b.textContent='挂机流水';b.onclick=open;document.body.append(b);
   }
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&panel)close();});
