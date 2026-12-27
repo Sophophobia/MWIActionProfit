@@ -5,7 +5,7 @@
 // @homepageURL  https://github.com/Sophophobia/MWIActionProfit
 // @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-action-estimate.user.js
 // @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-action-estimate.user.js
-// @version      0.2.12
+// @version      0.2.13
 // @description  在行动详情面板里显示做完后技能等级、产出总价和每小时入账；另有全部行动的每小时收益排行
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
@@ -144,6 +144,12 @@
     let myCharId = null;
     function ingest(msg) {
         if (!msg || typeof msg !== 'object') return;
+        // 接收游戏最新的静态数据，不在启动时永久锁定旧缓存。
+        if (msg.type === 'init_client_data' && msg.actionDetailMap) {
+            // 先记住此刻旧缓存的内容；等游戏写入新缓存时才重新读取。
+            try { clientDataRaw = localStorage.getItem('initClientData'); } catch (e) { /* 忽略 */ }
+            setClientData(msg);
+        }
         if (msg.type === 'init_character_data' && msg.character?.id != null) myCharId = msg.character.id;
         // 只认自己角色的技能数据：队伍、公会、查看别人资料时，消息里也可能带别人的技能
         const okType = !msg.type || msg.type === 'init_character_data' || msg.type === 'action_completed'
@@ -224,14 +230,27 @@
     }
 
     /* ================= 3. 游戏静态数据（行动、物品、经验表） ================= */
-    let clientData = null;
-    function getClientData() {
-        if (clientData) return clientData;
-        const raw = localStorage.getItem('initClientData');
-        if (!raw) return null;
-        try { clientData = JSON.parse(raw); } catch (e) {
-            try { clientData = JSON.parse(LZString.decompressFromUTF16(raw)); } catch (e2) { /* 忽略 */ }
+    let clientData = null, clientDataRaw = null, clientDataCheckedAt = 0, clientDataVersion = 0;
+    function setClientData(data) {
+        if (!data?.actionDetailMap || !Object.keys(data.actionDetailMap).length) return false;
+        clientData = data;
+        clientDataVersion++;
+        return true;
+    }
+    function getClientData(force = false) {
+        // document-start 时 localStorage 可能还是上一版本。定期核对原始数据，
+        // 只有内容变化才重新解析；服务器的新数据到来后也会使旧渲染失效。
+        const now = Date.now();
+        if (!force && now - clientDataCheckedAt < 1000) return clientData;
+        clientDataCheckedAt = now;
+        let raw;
+        try { raw = localStorage.getItem('initClientData'); } catch (e) { return clientData; }
+        if (!raw || raw === clientDataRaw) return clientData;
+        let parsed;
+        try { parsed = JSON.parse(raw); } catch (e) {
+            try { parsed = JSON.parse(LZString.decompressFromUTF16(raw)); } catch (e2) { /* 忽略 */ }
         }
+        if (setClientData(parsed)) clientDataRaw = raw;
         return clientData;
     }
 
@@ -292,17 +311,29 @@
         nameDirty = false;
         try { localStorage.setItem(NAME_KEY, JSON.stringify(nameCache)); } catch (e) { /* 忽略 */ }
     }
-    // 技能页上的行动格子：名字 + 图标
+    // 游戏行动格里的 sprite 标识比中文翻译和面板产物更稳定。
+    const spriteHref = u => u?.getAttribute('href') || u?.getAttribute('xlink:href') || '';
+    const normalizedName = s => String(s || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+    function activeSkillType() {
+        const href = spriteHref(document.querySelector('[class*="NavigationBar_active"] use'));
+        return href.includes('skills_sprite') && href.includes('#')
+            ? '/action_types/' + href.split('#').pop() : null;
+    }
+    function tileActions(tile, cd, type) {
+        const href = spriteHref(tile.querySelector('use'));
+        if (!href.includes('#') || !/(?:actions|items)_sprite/.test(href)) return [];
+        const id = href.split('#').pop();
+        return Object.values(cd.actionDetailMap).filter(a =>
+            a.hrid?.endsWith('/' + id) && (!type || a.type === type));
+    }
     function harvestTiles(cd) {
         if (getLang() !== 'zh' || !cd?.actionDetailMap) return;
+        const type = activeSkillType();
         document.querySelectorAll('[class*="SkillAction_skillAction"]').forEach(tile => {
             const name = tile.querySelector('[class*="SkillAction_name"]')?.textContent?.trim();
-            const href = tile.querySelector('use')?.getAttribute('href') || '';
-            const id = href.slice(href.lastIndexOf('#') + 1);
-            if (!name || !id) return;
-            for (const a of Object.values(cd.actionDetailMap)) {
-                if (a.hrid.endsWith('/' + id)) { learnName('a', a.hrid, name); break; }
-            }
+            if (!name) return;
+            const candidates = tileActions(tile, cd, type);
+            if (candidates.length === 1) learnName('a', candidates[0].hrid, name);
         });
     }
 
@@ -466,12 +497,31 @@
 
         // 0. 先按面板标题对行动名（游戏中文名或英文名），对上就不用猜了
         const title = panel.querySelector('[class*="SkillActionDetail_name"]')?.textContent?.trim();
-        const activeSkill = document.querySelector('[class*="NavigationBar_active"] use')?.getAttribute('href')?.split('#')[1];
+        const activeType = activeSkillType();
+        const activeSkill = activeType?.split('/').pop();
+        const reqLv = readReqLevel(panel);
+        const inScope = a => !activeType || a.type === activeType;
+        const unique = candidates => {
+            const matches = candidates.filter(a => inScope(a) &&
+                (!Number.isFinite(reqLv) || a.levelRequirement?.level == null || a.levelRequirement.level === reqLv));
+            return matches.length === 1 ? matches[0].hrid : null;
+        };
         if (title) {
-            const byName = Object.values(cd.actionDetailMap).filter(a => a.name === title || trAction(a.hrid) === title);
-            if (byName.length === 1) return byName[0].hrid;
-            const same = byName.find(a => a.type === '/action_types/' + activeSkill);
-            if (same) return same.hrid;
+            const name = normalizedName(title);
+            // 先用当前技能页行动格的实际标识：即使新版中文名还没提取，
+            // 或者多个行动有相同的主要产物，也能找到准确的行动。
+            const matchingTiles = [...document.querySelectorAll('[class*="SkillAction_skillAction"]')]
+                .filter(tile => normalizedName(tile.querySelector('[class*="SkillAction_name"]')?.textContent) === name);
+            const tileMatches = new Set(matchingTiles.flatMap(tile => tileActions(tile, cd, activeType).map(a => a.hrid)));
+            const byTile = unique([...tileMatches].map(h => cd.actionDetailMap[h]));
+            if (byTile) return byTile;
+            const byName = unique(Object.values(cd.actionDetailMap).filter(a =>
+                normalizedName(a.name) === name || normalizedName(nameCache.a[a.hrid]) === name ||
+                normalizedName(trAction(a.hrid)) === name));
+            if (byName) return byName;
+            // 专用行动图标存在但当前数据没有相应行动时，不猜成旧行动。
+            if (matchingTiles.some(tile => spriteHref(tile.querySelector('use')).includes('actions_sprite')) &&
+                tileMatches.size === 0) return null;
         }
 
         // 面板里出现的物品图标，比如 #holy_milk -> /items/holy_milk
@@ -481,14 +531,16 @@
             if (u.closest('[class*="mwi-"], .mwi-action-estimate')) return;
             const h = u.getAttribute('href') || u.getAttribute('xlink:href') || '';
             const i = h.lastIndexOf('#');
-            if (i >= 0) icons.add('/items/' + h.slice(i + 1));
+            if (i >= 0 && h.includes('items_sprite')) icons.add('/items/' + h.slice(i + 1));
         });
-        const reqLv = readReqLevel(panel);
 
         // 给每个行动打分：产出必须都在面板上，原料也要对得上，等级要求一致加分
         const score = a => {
             const outs = [...(a.outputItems || []), ...(a.dropTable || [])].map(x => x.itemHrid);
-            if (!outs.length || !outs.every(h => icons.has(h))) return -1;
+            if (!inScope(a) || (Number.isFinite(reqLv) && a.levelRequirement?.level != null && a.levelRequirement.level !== reqLv)) return -1;
+            if (!outs.length || !outs.some(h => icons.has(h))) return -1;
+            // 新行动可能有条件掉落，面板不一定显示完整掉落表。
+            if (!outs.every(h => icons.has(h)) && !propCands.has(a.hrid)) return -1;
             const ins = (a.inputItems || []).map(x => x.itemHrid);
             if (!ins.every(h => icons.has(h))) return -1;
             let sc = outs.length * 2 + ins.length + (a.upgradeItemHrid && icons.has(a.upgradeItemHrid) ? 1 : 0);
@@ -515,23 +567,18 @@
         let f = key ? panel[key] : null;
         for (let i = 0; f && i < 40; i++, f = f.return) scan(f.memoizedProps, 0);
 
-        let best = null, bestScore = 0;
-        for (const h of propCands) {
-            const sc = score(cd.actionDetailMap[h]);
-            if (sc > bestScore) { bestScore = sc; best = h; }
+        function bestMatch(actions) {
+            let bestScore = 0, winners = [];
+            for (const a of actions) {
+                const sc = score(a);
+                if (sc > bestScore) { bestScore = sc; winners = [a.hrid]; }
+                else if (sc === bestScore && sc > 0) winners.push(a.hrid);
+            }
+            return winners.length === 1 ? winners[0] : null;
         }
+        const best = bestMatch([...propCands].map(h => cd.actionDetailMap[h])) ||
+            bestMatch(Object.values(cd.actionDetailMap));
         if (best) return best;
-
-        for (const a of Object.values(cd.actionDetailMap)) {
-            const sc = score(a);
-            if (sc > bestScore) { bestScore = sc; best = a.hrid; }
-        }
-        if (best) return best;
-
-        // 英文界面按名字匹配
-        const name = panel.querySelector('[class*="SkillActionDetail_name"]')?.textContent?.trim();
-        const hit = name && Object.values(cd.actionDetailMap).find(a => a.name === name);
-        if (hit) return hit.hrid;
 
         LOG('识别失败，面板图标：', [...icons], '需要等级：', reqLv, 'props 候选：', [...propCands]);
         return null;
@@ -800,12 +847,19 @@
         const count = readCount(input);
         const box = ensureBox(panel, input);
         const name = panel.querySelector('[class*="SkillActionDetail_name"]')?.textContent || '';
-        const sig = [getLang(), name, count, JSON.stringify(charData.skills).length, !!market, Object.keys(charData.buffs).length, charData.invVer].join('|');
+        getClientData();
+        const sig = [getLang(), name, count, clientDataVersion, marketTime, !!zhNames,
+            JSON.stringify(charData.skills), JSON.stringify(charData.buffs), charData.invVer].join('|');
         if (lastSig.get(panel) === sig && box.innerHTML) return;
         lastSig.set(panel, sig);
 
         const r = compute(panel, count);
-        if (r.err) { box.textContent = r.err; return; }
+        if (r.err) {
+            box.textContent = r.err;
+            // 数据可能刚好在游戏更新、切换角色或翻译加载中，稍后重新识别。
+            setTimeout(() => { if (lastSig.get(panel) === sig) lastSig.delete(panel); }, 2000);
+            return;
+        }
         learnName('a', r.hrid, name.trim());
 
         const t = T();
