@@ -4,9 +4,9 @@
 
 A collection of Tampermonkey userscripts for Milky Way Idle: plan activities, compare expected profits, and review actual idle activity and personal market transactions.
 
-两个 Mod 相互独立，可以按需安装，也可以同时使用。它们提供信息展示和本地记录，不会自动执行游戏操作。
+三个 Mod 相互独立，可以按需安装，也可以同时使用。它们提供信息展示、本地记录，以及由玩家手动确认的次数填入，不会自动执行游戏行动。
 
-The mods can be installed independently or used together. They display information and record local history rather than automate gameplay.
+The mods can be installed independently or used together. They display information, record local history, and offer user-triggered quantity entry without automating gameplay.
 
 ## 安装 / Installation
 
@@ -20,6 +20,7 @@ Install Tampermonkey, select a mod below, confirm installation, and refresh the 
 | :--- | :--- | :--- |
 | 行动预估 / Action Estimate | 行动前的等级、经验、产值与收益排行 / Forecasts and profit rankings | [安装 / Install](https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-action-estimate.user.js) · [源码 / Source](mwi-action-estimate.user.js) |
 | 挂机流水 / Idle Ledger | 行动后的实际收获、消耗、经验与市场交易 / Actual activity, XP, and market history | [安装 / Install](https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-idle-ledger.user.js) · [源码 / Source](mwi-idle-ledger.user.js) |
+| 目标产出预估 / Target Output Estimate | 按期望产量反算行动次数 / Calculate action count for a target output | [安装 / Install](https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-target-output.user.js) · [源码 / Source](mwi-target-output.user.js) |
 
 > 原仓库 MWIActionProfit 已更名为 MWIMods。已经安装的用户若无法自动更新，请通过上方新链接更新原脚本，无需先卸载。脚本标识保持不变。
 >
@@ -109,6 +110,19 @@ Tracks wallet changes independently, with related inventory and order context; p
 - 部分经验或迷宫细节取决于实际收到的消息；新功能在游戏更新后可能需要适配。
 
 Records are stored locally per character and can be exported as JSON. Unobserved offline or pre-install history cannot be reconstructed. Prices and incomplete transaction data are estimates; some features depend on the game’s updates.
+
+## 3. 目标产出预估 / Target Output Estimate
+
+在支持的采集与生产行动详情中，选择目标产物并输入希望**新增**的数量（不是目标库存）。
+
+- 根据面板显示的产量与概率计算每次行动的期望产量；同一物品的普通、精华与稀有掉落来源合并计算。
+- 目标数量 ÷ 每次期望产量，向上取整，得到建议行动次数。
+- 点击「填入次数」将建议值填入游戏原有的次数输入框，再由玩家自行点击开始或加入队列。
+- 例如永恒牛奶显示普通产出 1.5 × 10%、稀有掉落 1 × 6.1715% 时，目标新增 900 个约需要 4,251 次。
+- 中文 / 英文界面随行动面板语言切换。仅支持可解析的产出面板；不自动开始、停止、排队或发送游戏请求。
+- 概率及数量取自游戏显示值，可能有四舍五入误差；期望值不是实际掉落保证。
+
+Select an output and enter the amount **to gain**, not the desired total inventory. The calculator combines the displayed drop sources of the same item, divides the target by expected yield per action, and rounds up. Click Fill count to populate only the native quantity field; start or queue the action manually. Random drops may differ from the expected amount. No gameplay requests are sent by the script.
 
 ## 许可证 / License
 
