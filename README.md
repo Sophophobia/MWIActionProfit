@@ -1,51 +1,113 @@
-# MWIActionProfit
+# MWIMods
 
-银河奶牛放置（Milky Way Idle）的 Tampermonkey 脚本。
-A Tampermonkey userscript for Milky Way Idle.
+银河奶牛放置（Milky Way Idle）的 Tampermonkey 用户脚本合集，帮助玩家规划行动、比较收益，并回顾实际挂机与市场交易记录。
 
-## 安装 / Install
+A collection of Tampermonkey userscripts for Milky Way Idle: plan activities, compare expected profits, and review actual idle activity and personal market transactions.
 
-1. 先装浏览器插件 [Tampermonkey](https://www.tampermonkey.net/)。
-2. 点这个链接安装脚本：
-   **[mwi-action-estimate.user.js](https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-action-estimate.user.js)**
-3. 刷新游戏页面。
+两个 Mod 相互独立，可以按需安装，也可以同时使用。它们提供信息展示和本地记录，不会自动执行游戏操作。
 
-以后有新版本，Tampermonkey 会自动更新（默认每天检查一次，也可以在 Tampermonkey 里手动点“检查更新”）。
+The mods can be installed independently or used together. They display information and record local history rather than automate gameplay.
 
-## 功能 / Features
+## 安装 / Installation
 
-**行动面板**（在“持续时间～当前效率”右边的空白处显示）
-- 完成设定次数后技能会到多少级、获得多少经验
-- 产出总价（已扣 4% 市场税），以及扣掉原料成本后的数字
-- 每小时入账
-- 次数设为无限时：不耗材料的行动只显示每小时收益；要耗材料的行动按“用完现有材料”计算
+1. 安装浏览器扩展 [Tampermonkey](https://www.tampermonkey.net/)。
+2. 点击下表所需 Mod 的安装链接，在 Tampermonkey 中确认安装。
+3. 刷新游戏页面。之后可以通过 Tampermonkey 自动检查更新，或手动点击「检查更新」。
 
-**收益排行**（页面右侧的“📊 收益排行”按钮）
-- 所有采集、生产行动按每小时收益排行
-- 筛选：我能做的 / 全部；技能；技能下的分类（材料、脚部、手部……）
-- 排序：按产值、按利润（扣原料）、按经验
-- 卖价可选：直接卖给买单 / 自己挂卖单
-- 名字跟随游戏语言（中文 / 英文）
+Install Tampermonkey, select a mod below, confirm installation, and refresh the game.
 
-## 计算说明
+| Mod | 用途 / Purpose | 安装 / Install |
+| :--- | :--- | :--- |
+| 行动预估 / Action Estimate | 行动前的等级、经验、产值与收益排行 / Forecasts and profit rankings | [安装 / Install](https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-action-estimate.user.js) · [源码 / Source](mwi-action-estimate.user.js) |
+| 挂机流水 / Idle Ledger | 行动后的实际收获、消耗、经验与市场交易 / Actual activity, XP, and market history | [安装 / Install](https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-idle-ledger.user.js) · [源码 / Source](mwi-idle-ledger.user.js) |
 
-- 卖出：默认按最高买单价；没有买单的物品按 0 算并标红“无买单”
-- 原料：按最低卖单价买入，只算这个行动直接消耗的材料，不往上追更原始的材料
-- 市场价来自游戏定时发布的快照，排行顶部显示快照时间
-- 没有扣除茶和饮料的消耗；冷门物品成交量可能很小
+> 原仓库 MWIActionProfit 已更名为 MWIMods。已经安装的用户若无法自动更新，请通过上方新链接更新原脚本，无需先卸载。脚本标识保持不变。
+>
+> The repository was renamed from MWIActionProfit to MWIMods. If automatic updates fail, use the new install links to update the existing scripts without uninstalling them first.
 
-## 挂机流水 / Idle ledger
+## 1. 行动预估 / Action Estimate
 
-独立脚本，不依赖行动预估插件。安装后刷新游戏，在线期间自动持续记录，不需要手动开始或结束。
+在行动详情和收益排行榜中，估算不同活动的预期收益，帮助决定接下来挂什么、做多少次。
 
-**[安装挂机流水 / Install idle ledger](https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-idle-ledger.user.js)**
+### 行动详情 / Action panel
 
-- 默认显示全部已记录流水；可切换最近 1 小时、8 小时、24 小时、7 天或 30 天的查看范围，筛选不会中断记录。
-- 默认打开按时间顺序分段的挂机时间线：每段行动的开始/结束时间、收获、消耗、净值估算及进行中状态；也可查看全部物品汇总。
-- 旧版流水按连续行动分段，旧记录缺少开始/结束事件时使用已记录消息的时间估算。
-- 记录市场成交的时间、物品、数量和金额，标记成交金额的估算依据；单独记录钱包金币净变化，避免重复计入挂机收入。
-- 数据仅保存在本浏览器的 IndexedDB，不会上传角色流水，不自动删除；可导出 JSON。只记录安装并刷新后在线收到的服务器变化，缺价/部分成交金额为估算。第一版尚需实机验证。
+- 预计完成后技能等级、获得的经验。
+- 预期产出总价、扣除直接原料成本后的收益、每小时产值及收益。
+- 支持无限次数：无材料消耗的行动显示每小时收益；有材料消耗的行动按现有材料可执行的次数估算。
+- 稀有掉落、精华按期望值计算，不代表保证产出。
 
-## License
+Shows projected levels, XP, gross value, net value after direct inputs, and hourly estimates. Unlimited actions either show hourly returns or use available materials, and random drops are valued by expectation.
 
-MIT
+### 收益排行 / Profit ranking
+
+点击游戏页面右侧的「收益排行」按钮。
+
+- 比较采集与生产行动的每小时产值、利润和经验。
+- 筛选可执行行动、技能及其分类。
+- 按产值、扣原料利润或经验排序。
+- 可选择直接卖给买单或按卖单价格估算；显示市场快照时间。
+- 兼容中文和英文游戏界面。
+
+Compare hourly value, profit, and XP; filter by skill, category, and eligibility; select bid or ask valuation. The interface supports Chinese and English.
+
+### 计算说明 / Calculation notes
+
+- 根据当前可读取的游戏数据、装备、茶及房屋加成估算。
+- 默认按买单出售、卖单购买原料，按 4% 市场税计算产出；只扣除直接原料成本。
+- 没有对应买单时按 0 估值并提示；没有卖单时可能使用买单作为估价。
+- 市场数据为游戏定时发布的价格快照，不是实时成交保证；茶水消耗未从行动预估利润扣除。
+- 预估结果可能随实际掉落、市场价格、流动性及游戏版本而变化。
+
+Uses available game data and market snapshots, with a 4% market tax and direct input costs. Drink costs are excluded from these forecasts; actual results can differ.
+
+## 2. 挂机流水 / Idle Ledger
+
+安装并刷新游戏后，自动记录在线期间收到的服务器变化。不需要手动开始或结束记录。点击游戏页面右侧「挂机流水」查看。
+
+Automatically records observed server updates while online. Open the Idle Ledger button on the right side of the game to review your history.
+
+### 挂机时间线 / Activity timeline
+
+- 按连续行动分段，显示行动图标、开始与结束时间、时长及状态。
+- 每段行动可折叠，单行显示经验、收获、支出及净值估算。
+- 展开查看实际物品增减、可确认的茶水消耗以及各项技能经验。
+- 迷宫记录可展示收到的楼层、房间、怪物或技能、进入及失败次数、清理状态；无法观察到的细节不推测。
+
+An expandable session timeline shows action icons, time ranges, durations, item gains and costs, observed drink consumption and skill XP. Labyrinth details are shown when corresponding server data is observed.
+
+### 总览 / Overview
+
+- 汇总挂机产值、消耗、净值，以及市场买卖和钱包金币变化。
+- 物品表支持按名称、获得数量、消耗数量、产值估算及消耗估算升降序排列。
+- 支持查看全部流水、最近 1 / 8 / 24 小时、7 / 30 天；筛选不影响后台记录。
+
+Review item totals and estimated values, sort all five item columns, and filter the displayed time range without interrupting recording.
+
+### 市场交易与个人成交历史 / Market trades & personal history
+
+- 记录已观察到的买入、卖出、交易时间、物品、数量、订单单价及成交金额依据。
+- 在市场商品页面点击「个人成交历史」，按当前商品及强化等级查看自己的历史买卖。
+- 买入与卖出分别展示最近订单价、平均单价、累计数量、总支出或到账金额，并标记估算。
+- 未成交挂单不计作成交；市场成交和钱包变化分开展示，不重复计入挂机净值。
+
+Review recorded fills directly in the market for the selected item and enhancement level, with separate buy/sell history, order prices, average prices, quantities and amounts.
+
+### 金币流水 / Coin ledger
+
+- 记录钱包金币实际净变化，能够获取时展示变动后余额、同批物品和订单变化。
+- 时间与金额唯一吻合的市场买入会标注为匹配线索；不能确认的来源不强行归因。
+
+Tracks wallet changes independently, with related inventory and order context; possible market matches are identified without presenting inference as certainty.
+
+### 数据与限制 / Data & limitations
+
+- 流水按角色存储在当前浏览器的 IndexedDB 中，不上传角色记录，不自动删除；支持导出 JSON。
+- 仅记录脚本运行期间观察到的数据，离线、断线、安装前未采集的数据及旧版缺失字段无法补录。
+- 行动时间可能按记录时间估算；物品估值使用当前市场快照，缺价和估算成交额会标注。历史估值可能随市场价格变化。
+- 部分经验或迷宫细节取决于实际收到的消息；新功能在游戏更新后可能需要适配。
+
+Records are stored locally per character and can be exported as JSON. Unobserved offline or pre-install history cannot be reconstructed. Prices and incomplete transaction data are estimates; some features depend on the game’s updates.
+
+## 许可证 / License
+
+[MIT](LICENSE)
