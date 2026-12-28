@@ -66,6 +66,8 @@ Uses available game data and market snapshots, with a 4% market tax and direct i
 
 Automatically records observed server updates while online. Open the Idle Ledger button on the right side of the game to review your history.
 
+界面跟随游戏语言自动切换中文或英文。 / The interface follows the game's Chinese or English language setting.
+
 ### 挂机时间线 / Activity timeline
 
 - 按连续行动分段，显示行动图标、开始与结束时间、时长及状态。
@@ -86,11 +88,11 @@ Review item totals and estimated values, sort all five item columns, and filter 
 ### 市场交易与个人成交历史 / Market trades & personal history
 
 - 记录已观察到的买入、卖出、交易时间、物品、数量、订单单价及成交金额依据。
-- 在市场商品页面点击「个人成交历史」，按当前商品及强化等级查看自己的历史买卖。
+- 在市场商品页面右侧「新购买挂牌」上方点击「个人成交历史」，按当前商品及强化等级查看自己的历史买卖。
 - 买入与卖出分别展示最近订单价、平均单价、累计数量、总支出或到账金额，并标记估算。
 - 未成交挂单不计作成交；市场成交和钱包变化分开展示，不重复计入挂机净值。
 
-Review recorded fills directly in the market for the selected item and enhancement level, with separate buy/sell history, order prices, average prices, quantities and amounts.
+Use the Trade History button above New Buy Listing to review recorded fills for the selected item and enhancement level, with separate buy/sell history, order prices, average prices, quantities and amounts.
 
 ### 金币流水 / Coin ledger
 
