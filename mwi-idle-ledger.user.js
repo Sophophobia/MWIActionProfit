@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [银河奶牛] 挂机流水
 // @namespace    mwi-idle-ledger
-// @version      0.1.9
+// @version      0.1.10
 // @homepageURL  https://github.com/Sophophobia/MWIMods
 // @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-idle-ledger.user.js
 // @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-idle-ledger.user.js
@@ -31,6 +31,7 @@
   let clientData = null, rawClient = null, market = null, marketAt = 0;
   let current = null, activeSocket = null, status = '等待角色数据，请在安装后刷新游戏。';
   let dbPromise, panel, kind = 'actions', range = 'all', renderVersion = 0;
+  let customStart = '', customEnd = '';
   let storageFailed = false;
   const pending = new Set();
   const nameCache = new Map();
@@ -93,6 +94,13 @@
   "最近8小时": "Last 8 hours",
   "最近7天": "Last 7 days",
   "最近30天": "Last 30 days",
+  "次数*为已记录完成事件数。": "Count* shows recorded completion events.",
+  "自定义时间范围": "Custom range",
+  "开始时间": "Start",
+  "结束时间": "End",
+  "请选择有效的起止时间。": "Choose valid start and end times.",
+  "已记录行动完成事件数（可能不含额外完成次数）": "Recorded action completion events (may exclude additional completions)",
+  "暂无行动完成次数记录": "No recorded action completion events",
   "读取记录中…": "Loading history…",
   "加载中…": "Loading…",
   "买入记录": "Buy History",
@@ -719,7 +727,7 @@
           current.drinkSignals=current.drinkSignals.filter(x=>!(x.key===c.key&&x.runId===run.runId));
         }
       }
-      if(changes.length||xp.length)persist({ ...base, type:'action', action, actionId:completed?.id ?? run?.actionId ?? null, runId:run?.runId ?? null, changes, xp, source:msg.type });
+      if(changes.length||xp.length||msg.type==='action_completed')persist({ ...base, type:'action', action, actionId:completed?.id ?? run?.actionId ?? null, runId:run?.runId ?? null, changes, xp, source:msg.type, ...(msg.type==='action_completed'?{completionEvents:1}:{}) });
       if (msg.type==='action_completed' && completed?.isDone===true && completed.id!=null) {
         const id=String(completed.id);
         current.queue.delete(id);
@@ -775,7 +783,7 @@
   }
   function buildTimeline(rows, liveRunId, until) {
     const groups=[], byRun=new Map(); let lastLegacy=null;
-    const newGroup=(r,key)=>({key,action:r.action,start:r.time,end:r.time,hasStart:false,hasEnd:false,live:false,count:0,items:new Map(),xp:new Map(),labyrinth:[]});
+    const newGroup=(r,key)=>({key,action:r.action,start:r.time,end:r.time,hasStart:false,hasEnd:false,live:false,count:0,completionEvents:0,items:new Map(),xp:new Map(),labyrinth:[]});
     for (const r of rows.slice().sort((a,b)=>a.time-b.time || (a.id||0)-(b.id||0))) {
       if (r.type!=='action' && r.type!=='action_boundary') continue;
       let g;
@@ -798,6 +806,8 @@
         continue;
       }
       g.count++;
+      // Older rows preserve the source but not any action quantity. Count only observed completion events.
+      if(r.source==='action_completed')g.completionEvents+=1;
       for(const x of r.xp||[])g.xp.set(x.key,(g.xp.get(x.key)||0)+x.q);
       for (const c of r.changes||[]) {
         const v=g.items.get(c.key)||{gain:0,used:0};
@@ -823,7 +833,7 @@
       if(prev&&prev.action===g.action&&g.start-prev.end<=2*60000&&
         !/\/actions\/(alchemy|enhancing)\//.test(g.action)) {
         prev.end=Math.max(prev.end,g.end);
-        prev.hasEnd=g.hasEnd;prev.live=prev.live||g.live;prev.count+=g.count;prev.labyrinth.push(...g.labyrinth);for(const [k,q] of g.xp)prev.xp.set(k,(prev.xp.get(k)||0)+q);
+        prev.hasEnd=g.hasEnd;prev.live=prev.live||g.live;prev.count+=g.count;prev.completionEvents+=g.completionEvents;prev.labyrinth.push(...g.labyrinth);for(const [k,q] of g.xp)prev.xp.set(k,(prev.xp.get(k)||0)+q);
         for(const [key,v] of g.items) {
           const total=prev.items.get(key)||{gain:0,used:0};
           total.gain+=v.gain;total.used+=v.used;total.drink=(total.drink||0)+(v.drink||0);
@@ -847,10 +857,30 @@
   const exactNum = n => Number(n || 0).toLocaleString(locale());
   const date = t => new Date(t).toLocaleString(locale(),{hour12:false});
   const signed = n => (n > 0 ? '+' : '') + fmt(n);
+  function localDateInput(ms) {
+    const d=new Date(ms);
+    return new Date(ms-d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  }
   function dates() {
-    const now = Date.now();
-    if (range === 'all') return [Number(pref(current.character, 'first', 0)), now];
+    const now=Date.now();
+    if (range === 'custom') {
+      // Local wall-clock input; include the entire selected end minute.
+      return [customStart?new Date(customStart).getTime():NaN, customEnd?new Date(customEnd).getTime()+59999:NaN];
+    }
+    if (range === 'all') return [Number(pref(current?.character, 'first', now)), now];
     return [now - Number(range) * HOUR, now];
+  }
+  function rangeError(start,end) {
+    if(!Number.isFinite(start)||!Number.isFinite(end))return '请选择有效的起止时间。';
+    if(start>end)return '开始时间必须早于结束时间。';
+    return '';
+  }
+  function syncCustomRange(){
+    if(!panel)return;
+    const box=panel.querySelector('.ledger-custom-range');
+    box.hidden=range!=='custom';
+    box.querySelector('[data-role=custom-start]').value=customStart;
+    box.querySelector('[data-role=custom-end]').value=customEnd;
   }
   const table = (heads, rows) => `<table><thead><tr>${heads.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   let itemSort={key:'total',dir:-1};
@@ -901,7 +931,9 @@
       const hint=g.live?(g.hasStart?'进行中':'进行中 · 起点估算'):g.hasStart&&g.hasEnd?'已结束':'按已记录消息估算';
       const name=esc(getName(g.action)), time=esc(timeRange(g.start,g.end)), duration=esc(elapsed(g.start,g.end));
       const key=esc(g.key), isOpen=expandedSessions.has(g.key);
-      return '<details class="ledger-session" data-session-key="'+key+'"'+(isOpen?' open':'')+'><summary class="session-header"><span class="session-main">'+actionIcon(g.action)+'<strong title="'+name+'">'+name+'</strong><span class="session-time" title="'+time+' · '+duration+' · '+hint+'">'+time+' · '+duration+' · '+hint+'</span></span><span class="session-totals"><span><small>经验</small> <b title="'+esc(exactNum(xpTotal(g)))+'" class="xp">'+(g.xp.size?fmt(xpTotal(g)):'—')+'</b></span><span><small>收获</small> <b class="positive">'+fmt(v.gain)+'</b></span><span><small>支出</small> <b class="negative">'+fmt(v.used)+'</b></span><span><small title="'+(v.missing?'部分物品缺价，合计不完整':'按市场快照估算')+'">净值'+(v.missing?'*':'')+'</small> <b class="'+(v.gain-v.used>=0?'positive':'negative')+'">'+signed(v.gain-v.used)+'</b></span></span></summary><div class="session-cols"><div><h4 class="positive">收获</h4>'+sideList(g.items,true)+'</div><div><h4 class="negative">消耗 / 支出</h4>'+sideList(g.items,false)+'</div></div>'+extraDetails(g)+'</details>';
+      const count=g.completionEvents?'×'+exactNum(g.completionEvents)+'*':'—';
+      const countHint=g.completionEvents?'已记录行动完成事件数（可能不含额外完成次数）: '+exactNum(g.completionEvents):'暂无行动完成次数记录';
+      return '<details class="ledger-session" data-session-key="'+key+'"'+(isOpen?' open':'')+'><summary class="session-header"><span class="session-main">'+actionIcon(g.action)+'<strong title="'+name+'">'+name+'</strong><span class="session-count" title="'+esc(countHint)+'">'+count+'</span><span class="session-time" title="'+time+' · '+duration+' · '+hint+'">'+time+' · '+duration+' · '+hint+'</span></span><span class="session-totals"><span><small>经验</small> <b title="'+esc(exactNum(xpTotal(g)))+'" class="xp">'+(g.xp.size?fmt(xpTotal(g)):'—')+'</b></span><span><small>收获</small> <b class="positive">'+fmt(v.gain)+'</b></span><span><small>支出</small> <b class="negative">'+fmt(v.used)+'</b></span><span><small title="'+(v.missing?'部分物品缺价，合计不完整':'按市场快照估算')+'">净值'+(v.missing?'*':'')+'</small> <b class="'+(v.gain-v.used>=0?'positive':'negative')+'">'+signed(v.gain-v.used)+'</b></span></span></summary><div class="session-cols"><div><h4 class="positive">收获</h4>'+sideList(g.items,true)+'</div><div><h4 class="negative">消耗 / 支出</h4>'+sideList(g.items,false)+'</div></div>'+extraDetails(g)+'</details>';
     }).join('');
   }
   // Only link a uniquely matching recorded buy fill and wallet debit; never infer a confirmed cause.
@@ -935,7 +967,7 @@
     const marker = ++renderVersion, body = panel.querySelector('.ledger-body'), meta = panel.querySelector('.ledger-meta');
     if (!current) { body.textContent = ui(status); return; }
     refreshData(); learnVisibleNames(); prepareTranslations(); prepareIcons();
-    const [start,end] = dates(); if (start > end) { body.textContent=ui('开始时间必须早于结束时间。'); return; }
+    const [start,end] = dates(); const error=rangeError(start,end); const exportButton=panel.querySelector('[data-act=export]'); exportButton.disabled=!!error; if(error){meta.textContent=ui(status);body.textContent=ui(error);return;}
     let rows; try { rows = await query(current.character,start,end); } catch(e) { body.textContent=ui('读取失败：')+e.message; return; }
     if (!panel || marker !== renderVersion) return;
     const s = summarize(rows), v = valuation(s.items);
@@ -945,7 +977,7 @@
     } else if (kind === 'actions') {
       const scroll=body.scrollTop;
       body.querySelectorAll('details[data-session-key]').forEach(d=>{if(d.open)expandedSessions.add(d.dataset.sessionKey);else expandedSessions.delete(d.dataset.sessionKey);});
-      body.innerHTML=ui(timelineCards(buildTimeline(rows,current.run?.runId,end)));
+      body.innerHTML=ui(timelineCards(buildTimeline(rows,end>=Date.now()-1000?current.run?.runId:null,Math.min(end,Date.now()))));
       body.scrollTop=scroll;
     } else if (kind === 'trades') {
       body.innerHTML=ui(`<p class="ledger-note">成交额优先使用卖单待领取金币正增量，否则按订单单价估算；买单可能以更优价格成交。挂单未成交、领取和退款不重复算成交。</p>`+table(['收到时间','类型','物品','成交数量','订单单价','金额','依据'],s.trades.slice().reverse().map(r=>[esc(date(r.time)),r.sell?'<span class="positive">卖出</span>':'<span class="negative">买入</span>',esc(getName(r.key)),exactNum(r.quantity),exactNum(r.price),exactNum(r.amount),r.exact?'待领取金币增量':'估算'])));
@@ -1031,7 +1063,7 @@
     }
   }
   async function exportRows() {
-    if (!current) return; const [start,end] = dates(); if (start>end) return;
+    if (!current) return; const [start,end] = dates(); if (rangeError(start,end)) return;
     const rows=await query(current.character,start,end);
     const blob=new Blob([JSON.stringify({ character:current.character,start,end,rows },null,2)],{type:'application/json'});
     const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=`MWI-${chineseUI()?'挂机流水':'Idle-Ledger'}-${new Date().toISOString().slice(0,10)}.json`; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
@@ -1040,8 +1072,8 @@
   function open() {
     if (panel) { close(); return; }
     panel=document.createElement('div'); panel.id='mwi-idle-ledger-panel';panel.lang=locale();
-    panel.innerHTML=ui(`<div class="ledger-dialog" role="dialog" aria-label="挂机流水"><header><b>挂机流水</b><button data-act="refresh">刷新</button><button data-act="export">导出 JSON</button><button data-act="close">×</button></header><div class="ledger-toolbar"><select data-role="range"><option value="all">全部流水</option><option value="24">最近24小时</option><option value="1">最近1小时</option><option value="8">最近8小时</option><option value="168">最近7天</option><option value="720">最近30天</option></select></div><div class="ledger-meta"></div><nav><button data-kind="summary">总览</button><button data-kind="actions">挂机时间线</button><button data-kind="trades">市场交易</button><button data-kind="wallet">金币流水</button></nav><div class="ledger-body">加载中…</div><footer>安装并刷新后自动记录；切换查看范围不会影响记录。流水保存在本浏览器，不自动删除。经验、迷宫进度和茶水仅记录服务器可确认的数据；旧记录不补算。</footer></div>`);
-    document.body.append(panel); panel.querySelector('[data-role=range]').value=range;
+    panel.innerHTML=ui(`<div class="ledger-dialog" role="dialog" aria-label="挂机流水"><header><b>挂机流水</b><button data-act="refresh">刷新</button><button data-act="export">导出 JSON</button><button data-act="close">×</button></header><div class="ledger-toolbar"><select data-role="range"><option value="all">全部流水</option><option value="24">最近24小时</option><option value="1">最近1小时</option><option value="8">最近8小时</option><option value="168">最近7天</option><option value="720">最近30天</option><option value="custom">自定义时间范围</option></select><span class="ledger-custom-range" hidden><label>开始时间 <input type="datetime-local" data-role="custom-start" step="60"></label><span aria-hidden="true">–</span><label>结束时间 <input type="datetime-local" data-role="custom-end" step="60"></label></span></div><div class="ledger-meta"></div><nav><button data-kind="summary">总览</button><button data-kind="actions">挂机时间线</button><button data-kind="trades">市场交易</button><button data-kind="wallet">金币流水</button></nav><div class="ledger-body">加载中…</div><footer>安装并刷新后自动记录；切换查看范围不会影响记录。流水保存在本浏览器，不自动删除。经验、迷宫进度和茶水仅记录服务器可确认的数据；旧记录不补算。次数*为已记录完成事件数。</footer></div>`);
+    document.body.append(panel); panel.querySelector('[data-role=range]').value=range; syncCustomRange();
     function tabs(){panel.querySelectorAll('[data-kind]').forEach(b=>b.classList.toggle('selected', b.dataset.kind===kind));} tabs();
     panel.addEventListener('click',e=>{
       if(e.target===panel){close();return;} const b=e.target.closest('button'); if(!b)return;
@@ -1055,12 +1087,25 @@
       const d=e.target;if(!d?.dataset?.sessionKey)return;
       if(d.open)expandedSessions.add(d.dataset.sessionKey);else expandedSessions.delete(d.dataset.sessionKey);
     },true);
-    panel.addEventListener('change',e=>{if(e.target.dataset.role==='range'){range=e.target.value;render();}});
+    panel.addEventListener('change',e=>{
+      const role=e.target.dataset.role;
+      if(role==='range'){
+        if(e.target.value==='custom'&&(!customStart||!customEnd)){
+          const [a,b]=dates();
+          customStart=localDateInput(Number.isFinite(a)&&a>0?a:Date.now()-24*HOUR);
+          customEnd=localDateInput(Number.isFinite(b)?b:Date.now());
+        }
+        range=e.target.value;syncCustomRange();render();
+      }else if(role==='custom-start'||role==='custom-end'){
+        if(role==='custom-start')customStart=e.target.value;else customEnd=e.target.value;
+        render();
+      }
+    });
     render(); refreshMarket().then(render);
   }
   function mount() {
     if(!document.body || document.getElementById('mwi-idle-ledger-button'))return;
-    const style=document.createElement('style');style.textContent=`#mwi-idle-ledger-button{position:fixed;right:0;top:58%;z-index:9998;writing-mode:vertical-rl;padding:9px 4px;background:#232749;color:#8dddc6;border:1px solid #6ab3a3;border-right:0;border-radius:6px 0 0 6px;cursor:pointer;font:13px system-ui}#mwi-idle-ledger-panel{position:fixed;inset:0;z-index:100000;background:#0009;display:grid;place-items:center;color:#e7ebf6;font:13px system-ui}#mwi-idle-ledger-panel .ledger-dialog{width:min(990px,95vw);max-height:88vh;display:flex;flex-direction:column;border:1px solid #46516e;border-radius:10px;background:#1c213b;overflow:hidden;box-shadow:0 14px 50px #0009}#mwi-idle-ledger-panel header,#mwi-idle-ledger-panel nav,#mwi-idle-ledger-panel .ledger-toolbar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid #333b57;flex-wrap:wrap}#mwi-idle-ledger-panel header b{font-size:17px;flex:1}#mwi-idle-ledger-panel button,#mwi-idle-ledger-panel select,#mwi-idle-ledger-panel input{font:inherit;color:#dae2f5;background:#303959;border:1px solid #536181;border-radius:4px;padding:5px 9px}#mwi-idle-ledger-panel button{cursor:pointer}#mwi-idle-ledger-panel .selected{background:#477e72;color:#fff}#mwi-idle-ledger-panel .ledger-meta,#mwi-idle-ledger-panel footer{font-size:11px;color:#a5afc9;padding:7px 14px}#mwi-idle-ledger-panel .ledger-body{overflow:auto;padding:12px 14px;min-height:150px}#mwi-idle-ledger-panel .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}#mwi-idle-ledger-panel .metric{background:#262e49;padding:10px;border-radius:6px;display:grid;gap:6px}#mwi-idle-ledger-panel small,#mwi-idle-ledger-panel .ledger-note{color:#abb9d4}#mwi-idle-ledger-panel strong{font-size:20px}#mwi-idle-ledger-panel .positive{color:#8ee2b9}#mwi-idle-ledger-panel .negative{color:#f2a5a5}#mwi-idle-ledger-panel table{border-collapse:collapse;width:100%;font-size:12px}#mwi-idle-ledger-panel th,#mwi-idle-ledger-panel td{text-align:left;padding:7px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel th{color:#aebbd5;position:sticky;top:0;background:#242b44}#mwi-idle-ledger-panel summary{cursor:pointer;padding:12px 6px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel footer{border-top:1px solid #333b57}#mwi-idle-ledger-panel .ledger-session{border:1px solid #39445f;border-radius:6px;margin-bottom:5px;background:#202741}#mwi-idle-ledger-panel .session-header{display:grid;grid-template-columns:12px minmax(240px,1fr) 398px;align-items:center;column-gap:8px;padding:7px 10px;white-space:nowrap;list-style:none;border:0;overflow-x:auto;min-width:0;scrollbar-width:thin}#mwi-idle-ledger-panel .session-header::-webkit-details-marker{display:none}#mwi-idle-ledger-panel .session-header::before{content:'▸';color:#a5afc9;text-align:center}#mwi-idle-ledger-panel .ledger-session[open]>.session-header::before{content:'▾'}#mwi-idle-ledger-panel .ledger-session[open]>.session-header{border-bottom:1px solid #37425a}#mwi-idle-ledger-panel .session-main{display:grid;grid-template-columns:22px 94px minmax(0,1fr);align-items:center;gap:7px;min-width:0}#mwi-idle-ledger-panel .session-icon{display:block;width:22px;height:22px;flex:none}#mwi-idle-ledger-panel .session-icon-fallback{display:grid;place-items:center;color:#8da6c9;background:#303b58;border-radius:4px;font-size:14px}#mwi-idle-ledger-panel .session-main strong{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mwi-idle-ledger-panel .session-time{font-size:11px;color:#abb9d4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mwi-idle-ledger-panel .session-totals{display:grid;grid-template-columns:80px 96px 96px 102px;gap:8px;align-items:center;justify-content:end;font-variant-numeric:tabular-nums}#mwi-idle-ledger-panel .session-totals>span{display:grid;grid-template-columns:31px minmax(0,1fr);align-items:baseline;gap:4px}#mwi-idle-ledger-panel .session-totals small{font-size:10px;text-align:left}#mwi-idle-ledger-panel .session-totals b{font-size:13px;text-align:right;white-space:nowrap}#mwi-idle-ledger-panel .session-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:4px 10px 10px}#mwi-idle-ledger-panel .session-cols h4{font-size:12px;margin:9px 0 6px}#mwi-idle-ledger-panel .ledger-item{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(40px,auto);gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid #313b53;font-size:12px}#mwi-idle-ledger-panel .ledger-item small{text-align:right}#mwi-idle-ledger-panel .session-extra{padding:4px 10px 10px}#mwi-idle-ledger-panel .session-extra h4{margin:5px 0;font-size:12px;color:#c7d5ff}#mwi-idle-ledger-panel .xp{color:#b8b7ff}#mwi-idle-ledger-panel button.ledger-sort{border:0;background:none;padding:0;width:100%;text-align:left;color:inherit;font-size:12px}#mwi-idle-ledger-panel[lang=en-US] .session-main{grid-template-columns:22px 112px minmax(0,1fr)}#mwi-idle-ledger-panel[lang=en-US] .session-totals>span{grid-template-columns:35px minmax(0,1fr)}#mwi-idle-ledger-panel [hidden]{display:none!important}@media(max-width:600px){#mwi-idle-ledger-panel .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
+    const style=document.createElement('style');style.textContent=`#mwi-idle-ledger-button{position:fixed;right:0;top:58%;z-index:9998;writing-mode:vertical-rl;padding:9px 4px;background:#232749;color:#8dddc6;border:1px solid #6ab3a3;border-right:0;border-radius:6px 0 0 6px;cursor:pointer;font:13px system-ui}#mwi-idle-ledger-panel{position:fixed;inset:0;z-index:100000;background:#0009;display:grid;place-items:center;color:#e7ebf6;font:13px system-ui}#mwi-idle-ledger-panel .ledger-dialog{width:min(990px,95vw);max-height:88vh;display:flex;flex-direction:column;border:1px solid #46516e;border-radius:10px;background:#1c213b;overflow:hidden;box-shadow:0 14px 50px #0009}#mwi-idle-ledger-panel header,#mwi-idle-ledger-panel nav,#mwi-idle-ledger-panel .ledger-toolbar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid #333b57;flex-wrap:wrap}#mwi-idle-ledger-panel .ledger-custom-range{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}#mwi-idle-ledger-panel .ledger-custom-range label{display:flex;align-items:center;gap:5px;color:#abb9d4;font-size:12px}#mwi-idle-ledger-panel .ledger-custom-range input{color-scheme:dark;max-width:100%;min-width:0;font-variant-numeric:tabular-nums}#mwi-idle-ledger-panel button:disabled{opacity:.5;cursor:not-allowed}#mwi-idle-ledger-panel header b{font-size:17px;flex:1}#mwi-idle-ledger-panel button,#mwi-idle-ledger-panel select,#mwi-idle-ledger-panel input{font:inherit;color:#dae2f5;background:#303959;border:1px solid #536181;border-radius:4px;padding:5px 9px}#mwi-idle-ledger-panel button{cursor:pointer}#mwi-idle-ledger-panel .selected{background:#477e72;color:#fff}#mwi-idle-ledger-panel .ledger-meta,#mwi-idle-ledger-panel footer{font-size:11px;color:#a5afc9;padding:7px 14px}#mwi-idle-ledger-panel .ledger-body{overflow:auto;padding:12px 14px;min-height:150px}#mwi-idle-ledger-panel .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}#mwi-idle-ledger-panel .metric{background:#262e49;padding:10px;border-radius:6px;display:grid;gap:6px}#mwi-idle-ledger-panel small,#mwi-idle-ledger-panel .ledger-note{color:#abb9d4}#mwi-idle-ledger-panel strong{font-size:20px}#mwi-idle-ledger-panel .positive{color:#8ee2b9}#mwi-idle-ledger-panel .negative{color:#f2a5a5}#mwi-idle-ledger-panel table{border-collapse:collapse;width:100%;font-size:12px}#mwi-idle-ledger-panel th,#mwi-idle-ledger-panel td{text-align:left;padding:7px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel th{color:#aebbd5;position:sticky;top:0;background:#242b44}#mwi-idle-ledger-panel summary{cursor:pointer;padding:12px 6px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel footer{border-top:1px solid #333b57}#mwi-idle-ledger-panel .ledger-session{border:1px solid #39445f;border-radius:6px;margin-bottom:5px;background:#202741}#mwi-idle-ledger-panel .session-header{display:grid;grid-template-columns:12px minmax(240px,1fr) 398px;align-items:center;column-gap:8px;padding:7px 10px;white-space:nowrap;list-style:none;border:0;overflow-x:auto;min-width:0;scrollbar-width:thin}#mwi-idle-ledger-panel .session-header::-webkit-details-marker{display:none}#mwi-idle-ledger-panel .session-header::before{content:'▸';color:#a5afc9;text-align:center}#mwi-idle-ledger-panel .ledger-session[open]>.session-header::before{content:'▾'}#mwi-idle-ledger-panel .ledger-session[open]>.session-header{border-bottom:1px solid #37425a}#mwi-idle-ledger-panel .session-main{display:grid;grid-template-columns:22px 94px 54px minmax(0,1fr);align-items:center;gap:7px;min-width:0}#mwi-idle-ledger-panel .session-icon{display:block;width:22px;height:22px;flex:none}#mwi-idle-ledger-panel .session-icon-fallback{display:grid;place-items:center;color:#8da6c9;background:#303b58;border-radius:4px;font-size:14px}#mwi-idle-ledger-panel .session-main strong{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mwi-idle-ledger-panel .session-count{font-size:11px;color:#c7d5ff;white-space:nowrap;text-align:right;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}#mwi-idle-ledger-panel .session-time{font-size:11px;color:#abb9d4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mwi-idle-ledger-panel .session-totals{display:grid;grid-template-columns:80px 96px 96px 102px;gap:8px;align-items:center;justify-content:end;font-variant-numeric:tabular-nums}#mwi-idle-ledger-panel .session-totals>span{display:grid;grid-template-columns:31px minmax(0,1fr);align-items:baseline;gap:4px}#mwi-idle-ledger-panel .session-totals small{font-size:10px;text-align:left}#mwi-idle-ledger-panel .session-totals b{font-size:13px;text-align:right;white-space:nowrap}#mwi-idle-ledger-panel .session-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:4px 10px 10px}#mwi-idle-ledger-panel .session-cols h4{font-size:12px;margin:9px 0 6px}#mwi-idle-ledger-panel .ledger-item{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(40px,auto);gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid #313b53;font-size:12px}#mwi-idle-ledger-panel .ledger-item small{text-align:right}#mwi-idle-ledger-panel .session-extra{padding:4px 10px 10px}#mwi-idle-ledger-panel .session-extra h4{margin:5px 0;font-size:12px;color:#c7d5ff}#mwi-idle-ledger-panel .xp{color:#b8b7ff}#mwi-idle-ledger-panel button.ledger-sort{border:0;background:none;padding:0;width:100%;text-align:left;color:inherit;font-size:12px}#mwi-idle-ledger-panel[lang=en-US] .session-main{grid-template-columns:22px 112px 54px minmax(0,1fr)}#mwi-idle-ledger-panel[lang=en-US] .session-totals>span{grid-template-columns:35px minmax(0,1fr)}#mwi-idle-ledger-panel [hidden]{display:none!important}@media(max-width:600px){#mwi-idle-ledger-panel .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
     style.textContent+=` .mwi-ledger-history-button{grid-row:2;grid-column:3;justify-self:end;align-self:end;margin:0 0 4px;padding:4px 8px;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;border:1px solid #637299;border-radius:4px;background:#303959;color:#dce5fa;font:12px system-ui;cursor:pointer;white-space:nowrap} .mwi-ledger-history-button:hover{background:#425275} #mwi-ledger-market-history{position:fixed;inset:0;z-index:100001;background:#0009;display:grid;place-items:center;color:#e7ebf6;font:13px system-ui}#mwi-ledger-market-history .history-dialog{width:min(780px,94vw);max-height:86vh;display:flex;flex-direction:column;background:#1c213b;border:1px solid #46516e;border-radius:9px;overflow:hidden;box-shadow:0 14px 50px #0009}#mwi-ledger-market-history header,#mwi-ledger-market-history nav{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid #333b57}#mwi-ledger-market-history header b{flex:1;font-size:16px}#mwi-ledger-market-history button{font:inherit;padding:5px 9px;color:#dae2f5;background:#303959;border:1px solid #536181;border-radius:4px;cursor:pointer}#mwi-ledger-market-history button.selected{background:#477e72;color:white}#mwi-ledger-market-history .history-content{padding:12px 14px;overflow:auto;min-height:64px}#mwi-ledger-market-history .history-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-bottom:12px}#mwi-ledger-market-history .metric{background:#262e49;padding:9px;border-radius:5px;display:grid;gap:6px}#mwi-ledger-market-history .metric small,#mwi-ledger-market-history footer{color:#abb9d4}#mwi-ledger-market-history .metric strong{font-size:17px;font-variant-numeric:tabular-nums}#mwi-ledger-market-history table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}#mwi-ledger-market-history th,#mwi-ledger-market-history td{text-align:right;padding:8px;border-bottom:1px solid #333b57;white-space:nowrap}#mwi-ledger-market-history th:first-child,#mwi-ledger-market-history td:first-child{text-align:left}#mwi-ledger-market-history th{color:#abb9d4;background:#242b44;position:sticky;top:0}#mwi-ledger-market-history .positive{color:#8ee2b9}#mwi-ledger-market-history .negative{color:#f2a5a5}#mwi-ledger-market-history footer{padding:9px 14px;border-top:1px solid #333b57;font-size:11px}@media(max-width:570px){#mwi-ledger-market-history .history-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
     document.head?.append(style);const b=document.createElement('button');b.id='mwi-idle-ledger-button';b.textContent=ui('挂机流水');b.onclick=open;document.body.append(b);
   }
