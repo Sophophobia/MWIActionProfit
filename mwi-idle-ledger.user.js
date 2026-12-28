@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         [银河奶牛] 挂机流水
 // @namespace    mwi-idle-ledger
-// @version      0.1.7
-// @homepageURL  https://github.com/Sophophobia/MWIActionProfit
-// @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-idle-ledger.user.js
-// @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-idle-ledger.user.js
+// @version      0.1.8
+// @homepageURL  https://github.com/Sophophobia/MWIMods
+// @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-idle-ledger.user.js
+// @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-idle-ledger.user.js
 // @license      MIT
 // @description  记录实际库存变化、挂机产出与消耗、市场成交和金币流水，按时间查询及导出。
 // @match        https://www.milkywayidle.com/*
