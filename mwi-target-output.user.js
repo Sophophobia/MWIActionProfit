@@ -3,7 +3,7 @@
 // @name:en      [MWI] Target Output Estimate
 // @namespace    https://github.com/Sophophobia/MWIMods/target-output
 // @author       Sophophobia
-// @version      0.1.1
+// @version      0.1.2
 // @description  按当前行动面板的产量与掉落概率，反算目标产出所需次数；输入目标数量时同步填入次数，不执行游戏操作。
 // @description:en Estimate action count from displayed drop amounts and rates; fill count when the user edits the target, never start or stop actions.
 // @homepageURL  https://github.com/Sophophobia/MWIMods
@@ -90,7 +90,7 @@
             const textName = clean(suffix.replace(/(?:~|≈)?\s*[\d,.]+\s*%/g, ''));
             // The visible item label is preferred over the sprite identifier.
             const label = name && !/^icon$/i.test(name) ? name : textName || id.replace(/_/g, ' ');
-            found = { id, name: label, amount, p };
+            found = { id, name: label, amount, p, href: u.getAttribute('href') || u.getAttribute('xlink:href') || '' };
         }
         return found;
     }
@@ -98,7 +98,7 @@
         const map = new Map();
         for (const r of rows) {
             if (!r) continue;
-            const item = map.get(r.id) || { id: r.id, name: r.name, expected: 0, parts: [] };
+            const item = map.get(r.id) || { id: r.id, name: r.name, href: r.href, expected: 0, parts: [] };
             item.expected += r.amount * r.p;
             item.parts.push(r);
             map.set(r.id, item);
@@ -136,6 +136,27 @@
         const info = container.closest('[class*="SkillActionDetail_info"]');
         return info && info.querySelectorAll('input').length === 1 ? info : container;
     }
+    function placement(panel, count) {
+        // Quick count/time controls are supplied by another userscript; gracefully
+        // fall back below the native action controls when it is not installed.
+        const quick = panel.querySelector('#quickInputCountButtons');
+        return quick || panel.querySelector('[class*="SkillActionDetail_actionContainer"]') || getNativeRow(count);
+    }
+    function itemIcon(it) {
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('width', '18');
+        svg.setAttribute('height', '18');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.style.display = 'block';
+        const use = document.createElementNS(ns, 'use');
+        use.setAttribute('href', it.href);
+        use.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', it.href);
+        use.setAttribute('width', '100%');
+        use.setAttribute('height', '100%');
+        svg.append(use);
+        return svg;
+    }
     function fillCount(input, n) {
         if (!input?.isConnected || !Number.isSafeInteger(n) || n <= 0) return false;
         if (input.hasAttribute('max') && n > Number(input.getAttribute('max'))) return false;
@@ -163,31 +184,35 @@
         // here refers to HEIGHT, not width, and pushes the buttons out of their row.
         const box = el('div', '', {
             display: 'flex', alignItems: 'center', gap: '5px',
-            flex: '0 0 auto', width: '100%', minWidth: '0', minHeight: '24px',
+            flex: '0 0 auto', width: '100%', minWidth: '0', minHeight: '24px', gridColumn:'1 / -1',
             boxSizing: 'border-box', margin: '0', padding: '2px 0',
-            fontSize: '12px', lineHeight: '1.2', color: 'inherit'
+            fontSize: '11px', lineHeight: '1.2', color: 'inherit'
         });
         box.className = ROOT;
-        const title = el('span', '', {fontWeight:'500', whiteSpace:'nowrap', flex:'0 0 auto', opacity:'.9'});
-        const select = el('select', '', {...control, flex:'1 1 0', width:'0', height:'24px', maxWidth:'100%'});
-        const target = el('input', '', {...control, flex:'0 0 76px', width:'76px', height:'24px', textAlign:'right'});
+        const title = el('span', '', {fontWeight:'500', whiteSpace:'nowrap', flex:'0 0 auto', color:'#ffa500'});
+        const choices = el('div', '', {display:'flex', flex:'0 1 auto', flexWrap:'wrap', alignItems:'center', gap:'3px', minWidth:'0'});
+        choices.setAttribute('role','radiogroup');
+        const target = el('input', '', {...control, flex:'0 0 68px', width:'68px', height:'24px', textAlign:'right'});
         target.type = 'text'; target.inputMode = 'numeric'; target.autocomplete = 'off';
         const detail = el('span', '', {
-            flex:'0 1 auto', minWidth:'60px', maxWidth:'38%', textAlign:'right', whiteSpace:'nowrap',
+            flex:'0 1 auto', minWidth:'0', maxWidth:'38%', textAlign:'left', whiteSpace:'nowrap',
             overflow:'hidden', textOverflow:'ellipsis', fontVariantNumeric:'tabular-nums', color:'#e9c477'
         });
         detail.setAttribute('aria-live', 'polite');
-        box.append(title, select, target, detail);
-        const state = {box, title, select, target, detail, items:[], lang:en, sig:'', action:'',
+        box.append(title, choices, target, detail);
+        const state = {box, title, choices, selected:'', buttons:new Map(), choiceSig:'', target, detail, items:[], lang:en, sig:'', action:'',
             failed:false, applied:null, serial:0, pending:false};
-        function apply(e) {
+        function apply(e, id) {
             if (!e.isTrusted) return;
             state.failed = false;
             state.applied = null;
             const serial = ++state.serial;
             state.pending = false;
-            if (e.target === select) preferredItems.set(state.action, select.value);
-            const now = readItems(panel).find(x => x.id === select.value);
+            if (id && state.items.some(x=>x.id===id)) {
+                state.selected = id;
+                preferredItems.set(state.action, id);
+            }
+            const now = readItems(panel).find(x => x.id === state.selected);
             const n = now && estimate(readTarget(target.value), now.expected);
             if (n) {
                 const input = getCount(panel);
@@ -218,9 +243,21 @@
             renderResult(state);
         }
         target.addEventListener('input', apply);
-        select.addEventListener('change', apply);
+        state.choose = (e,id) => {
+            if (!e.isTrusted || !state.items.some(x=>x.id===id)) return;
+            if (state.selected !== id) apply(e,id);
+        };
+        choices.addEventListener('keydown', e => {
+            if (!e.isTrusted || !['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)) return;
+            const ids = state.items.map(x=>x.id);
+            if (!ids.length) return;
+            const i = Math.max(0, ids.indexOf(state.selected));
+            const j = e.key === 'Home' ? 0 : e.key === 'End' ? ids.length - 1
+                : (i + (['ArrowLeft','ArrowUp'].includes(e.key) ? -1 : 1) + ids.length) % ids.length;
+            e.preventDefault(); state.choose(e, ids[j]); state.buttons.get(ids[j])?.focus();
+        });
         for (const name of ['keydown','keyup']) box.addEventListener(name, e => {
-            if (e.key === 'Enter') { e.preventDefault(); target.blur(); }
+            if (e.key === 'Enter' && e.target === target) { e.preventDefault(); target.blur(); }
             e.stopPropagation();
         });
         return state;
@@ -230,9 +267,37 @@
         if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(raw)) return NaN;
         return Number(raw.replace(/,/g,''));
     }
+    function renderChoices(s) {
+        const sig = JSON.stringify(s.items.map(x=>[x.id,x.name,x.href]));
+        if (s.choiceSig !== sig) {
+            s.choiceSig = sig; s.buttons.clear();
+            s.choices.replaceChildren(...s.items.map(it=>{
+                const b = el('button','', {
+                    display:'grid', placeItems:'center', flex:'0 0 24px', width:'24px', height:'24px',
+                    boxSizing:'border-box', padding:'2px', border:'1px solid #495573',
+                    borderRadius:'4px', background:'#292f49', color:'#e5e8f6', cursor:'pointer'
+                });
+                b.type='button'; b.setAttribute('role','radio'); b.setAttribute('aria-label',it.name);
+                b.append(it.href ? itemIcon(it) : document.createTextNode(it.name.slice(0,1)));
+                b.addEventListener('click', e=>{e.stopPropagation();s.choose(e,it.id);});
+                s.buttons.set(it.id,b);
+                return b;
+            }));
+        }
+        for (const it of s.items) {
+            const b=s.buttons.get(it.id);
+            const selected=it.id===s.selected;
+            b.setAttribute('aria-checked',String(selected)); b.tabIndex=selected?0:-1;
+            b.style.borderColor=selected?'#f5b84b':'#495573';
+            b.style.background=selected?'#484b75':'#292f49';
+            b.style.boxShadow=selected?'inset 0 0 0 1px #f5b84b':'none';
+            b.title=it.name+' · '+s.lang.per+' '+Number(it.expected.toPrecision(6));
+        }
+    }
     function renderResult(s) {
+        renderChoices(s);
         const tr = s.lang;
-        const x = s.items.find(x => x.id === s.select.value);
+        const x = s.items.find(x => x.id === s.selected);
         const n = x && estimate(readTarget(s.target.value), x.expected);
         const formula = x ? x.parts.map(p => p.amount + ' × ' + Number((p.p * 100).toPrecision(7)) + '%').join(' + ') : '';
         s.detail.textContent = n ? '≈ ' + n.toLocaleString() + ' ' + tr.actions : '—';
@@ -245,7 +310,7 @@
     function update(panel) {
         const count = getCount(panel);
         const items = count ? readItems(panel) : [];
-        const row = count && getNativeRow(count);
+        const row = count && placement(panel,count);
         let s = states.get(panel);
         if (!row || !items.length) { s?.box.remove(); return; }
         if (!s) { s = makeState(panel); states.set(panel, s); }
@@ -253,19 +318,22 @@
         const lang = valueOf(panel, ['产出']) ? zh : en;
         const sig = JSON.stringify([nativeTitle, lang === zh, items]);
         if (s.sig !== sig) {
-            const previous = s.action === nativeTitle ? s.select.value : preferredItems.get(nativeTitle);
+            const previous = s.action === nativeTitle ? s.selected : preferredItems.get(nativeTitle);
             if (s.action !== nativeTitle) {
                 s.target.value = ''; s.failed = false; s.applied = null; s.pending = false; ++s.serial;
             }
             s.action = nativeTitle; s.sig = sig; s.items = items; s.lang = lang;
             s.title.textContent = lang.title;
             s.target.placeholder = lang.amount; s.target.setAttribute('aria-label', lang.amountLabel);
-            s.select.setAttribute('aria-label', lang.title);
-            s.select.replaceChildren(...items.map(it => {
-                const opt = el('option', it.name); opt.value = it.id; return opt;
-            }));
-            // Default to the previous choice, or the first visible output.
-            if (items.some(it => it.id === previous)) s.select.value = previous;
+            s.choices.setAttribute('aria-label', lang.title);
+            // Default to the remembered choice, or the first visible output.
+            if (items.some(it => it.id === previous)) s.selected = previous;
+            else {
+                if (s.selected && s.selected !== items[0].id) {
+                    s.target.value=''; s.applied=null; s.failed=false; s.pending=false; ++s.serial;
+                }
+                s.selected = items[0].id;
+            }
             renderResult(s);
         }
         // Native count remains authoritative. If the user changes it with the
