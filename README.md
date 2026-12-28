@@ -72,19 +72,19 @@ Automatically records observed server updates while online. Open the Idle Ledger
 ### 挂机时间线 / Activity timeline
 
 - 按连续行动分段，显示行动图标、开始与结束时间、时长及状态。
-- 每段行动可折叠，单行显示经验、收获、支出及净值估算。
+- 每段行动可折叠，单行显示行动完成事件数、经验、收获、支出及净值估算。次数带 * 表示已记录的完成事件数，可能不包含效率加成的额外次数；没有依据时显示 —。
 - 展开查看实际物品增减、可确认的茶水消耗以及各项技能经验。
 - 迷宫记录可展示收到的楼层、房间、怪物或技能、进入及失败次数、清理状态；无法观察到的细节不推测。
 
-An expandable session timeline shows action icons, time ranges, durations, item gains and costs, observed drink consumption and skill XP. Labyrinth details are shown when corresponding server data is observed.
+An expandable session timeline shows action icons, time ranges, durations, recorded completion event counts (not guaranteed total executions), item gains and costs, observed drink consumption and skill XP. Labyrinth details are shown when corresponding server data is observed.
 
 ### 总览 / Overview
 
 - 汇总挂机产值、消耗、净值，以及市场买卖和钱包金币变化。
 - 物品表支持按名称、获得数量、消耗数量、产值估算及消耗估算升降序排列。
-- 支持查看全部流水、最近 1 / 8 / 24 小时、7 / 30 天；筛选不影响后台记录。
+- 支持查看全部流水、最近 1 / 8 / 24 小时、7 / 30 天，或自定义本地日期及时间范围（包含结束分钟）；筛选同时适用于四个标签页和 JSON 导出，不影响后台记录。
 
-Review item totals and estimated values, sort all five item columns, and filter the displayed time range without interrupting recording.
+Review item totals and estimated values, sort all five item columns, and filter all four tabs and JSON exports by a preset or custom local date/time range without interrupting recording.
 
 ### 市场交易与个人成交历史 / Market trades & personal history
 
@@ -113,7 +113,7 @@ Records are stored locally per character and can be exported as JSON. Unobserved
 
 ## 3. 目标产出预估 / Target Output Estimate
 
-在支持的采集与生产行动详情中，选择目标产物并输入希望**新增**的数量（不是目标库存）。
+在支持的采集与生产行动详情中，在时长和次数快捷按钮下方（若存在）通过物品图标单选目标产物，并输入希望**新增**的数量（不是目标库存）。
 
 - 根据面板显示的产量与概率计算每次行动的期望产量；同一物品的普通、精华与稀有掉落来源合并计算。
 - 目标数量 ÷ 每次期望产量，向上取整，得到建议行动次数。
@@ -122,7 +122,7 @@ Records are stored locally per character and can be exported as JSON. Unobserved
 - 中文 / 英文界面随行动面板语言切换。仅支持可解析的产出面板；不自动开始、停止、排队或发送游戏请求。
 - 概率及数量取自游戏显示值，可能有四舍五入误差；期望值不是实际掉落保证。
 
-Select an output and enter the amount **to gain**, not the desired total inventory. The calculator combines the displayed drop sources of the same item, divides the target by expected yield per action, and rounds up. Typing the target amount updates only the native quantity field; start or queue the action manually. The last selected output per action is remembered for the current page session, but quantities are not restored. Random drops may differ from the expected amount. No gameplay requests are sent by the script.
+Select one output using its item icon below the quick duration/count controls (when present), and enter the amount **to gain**, not the desired total inventory. The calculator combines the displayed drop sources of the same item, divides the target by expected yield per action, and rounds up. Typing the target amount updates only the native quantity field; start or queue the action manually. The last selected output per action is remembered for the current page session, but quantities are not restored. Random drops may differ from the expected amount. No gameplay requests are sent by the script.
 
 ## 许可证 / License
 
