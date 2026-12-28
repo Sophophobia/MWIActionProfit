@@ -117,12 +117,12 @@ Records are stored locally per character and can be exported as JSON. Unobserved
 
 - 根据面板显示的产量与概率计算每次行动的期望产量；同一物品的普通、精华与稀有掉落来源合并计算。
 - 目标数量 ÷ 每次期望产量，向上取整，得到建议行动次数。
-- 点击「填入次数」将建议值填入游戏原有的次数输入框，再由玩家自行点击开始或加入队列。
+- 直接输入目标数量即可同步更新游戏原有的次数输入框，再由玩家自行点击开始或加入队列。默认选中主要产物，同一页面会话内记住每个行动上次选择的产物；不自动恢复数量。
 - 例如永恒牛奶显示普通产出 1.5 × 10%、稀有掉落 1 × 6.1715% 时，目标新增 900 个约需要 4,251 次。
 - 中文 / 英文界面随行动面板语言切换。仅支持可解析的产出面板；不自动开始、停止、排队或发送游戏请求。
 - 概率及数量取自游戏显示值，可能有四舍五入误差；期望值不是实际掉落保证。
 
-Select an output and enter the amount **to gain**, not the desired total inventory. The calculator combines the displayed drop sources of the same item, divides the target by expected yield per action, and rounds up. Click Fill count to populate only the native quantity field; start or queue the action manually. Random drops may differ from the expected amount. No gameplay requests are sent by the script.
+Select an output and enter the amount **to gain**, not the desired total inventory. The calculator combines the displayed drop sources of the same item, divides the target by expected yield per action, and rounds up. Typing the target amount updates only the native quantity field; start or queue the action manually. The last selected output per action is remembered for the current page session, but quantities are not restored. Random drops may differ from the expected amount. No gameplay requests are sent by the script.
 
 ## 许可证 / License
 
