@@ -2,10 +2,10 @@
 // @name         [银河奶牛]行动预估：完成后等级 / 产出总价 / 每小时收益
 // @namespace    https://github.com/Sophophobia/MWIActionProfit
 // @author       Sophophobia
-// @homepageURL  https://github.com/Sophophobia/MWIActionProfit
-// @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-action-estimate.user.js
-// @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-action-estimate.user.js
-// @version      0.2.15
+// @homepageURL  https://github.com/Sophophobia/MWIMods
+// @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-action-estimate.user.js
+// @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-action-estimate.user.js
+// @version      0.2.16
 // @description  在行动详情面板里显示做完后技能等级、产出总价和每小时入账；另有全部行动的每小时收益排行
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
