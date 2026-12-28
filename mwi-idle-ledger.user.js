@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [银河奶牛] 挂机流水
 // @namespace    mwi-idle-ledger
-// @version      0.1.8
+// @version      0.1.9
 // @homepageURL  https://github.com/Sophophobia/MWIMods
 // @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-idle-ledger.user.js
 // @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-idle-ledger.user.js
@@ -39,6 +39,171 @@
   let iconDiscoveryStarted=false, iconRefreshTimer=null;
   let gameI18n=null, zhNames={}, translationLoading=false, translationChecked=false;
   const isChinese=value=>typeof value==='string'&&/[一-龥]/.test(value);
+  function chineseUI(){
+    let lang='';
+    try{lang=localStorage.getItem('i18nextLng')||'';}catch{}
+    lang=(lang||gameI18n?.resolvedLanguage||gameI18n?.language||document.documentElement?.lang||navigator.language||'en').toLowerCase();
+    return lang.startsWith('zh');
+  }
+  const locale=()=>chineseUI()?'zh-CN':'en-US';
+  const englishUI={
+  "等待角色数据，请在安装后刷新游戏。": "Waiting for character data. Refresh the game after installation.",
+  "未获得完整库存基线，等待重新登录。": "Inventory snapshot unavailable. Waiting for login.",
+  "连接已断开，断线期间无法实时记录。": "Disconnected. Activity cannot be recorded while offline.",
+  "监听启动失败，请刷新或检查脚本冲突。": "Listener failed. Refresh or check for script conflicts.",
+  "安装并刷新后自动记录；切换查看范围不会影响记录。流水保存在本浏览器，不自动删除。经验、迷宫进度和茶水仅记录服务器可确认的数据；旧记录不补算。": "Records automatically after installation and refresh. Filters do not interrupt recording. History stays in this browser. Only observed XP, labyrinth progress and drinks are recorded; missing history cannot be reconstructed.",
+  "仅显示本浏览器为当前角色记录的成交，按收到服务器消息的时间排列；不含未成交挂单。估算金额不一定等于实际支付或到账金额。": "Shows fills recorded in this browser for the current character, ordered by message receipt time. Unfilled listings are excluded. Estimated amounts may differ from actual payments or proceeds.",
+  "成交额优先使用卖单待领取金币正增量，否则按订单单价估算；买单可能以更优价格成交。挂单未成交、领取和退款不重复算成交。": "Sale proceeds use observed increases in unclaimed coins when available; otherwise amounts are estimated from listing prices. Buy orders may fill at better prices. Unfilled listings, claims and refunds are not counted as fills.",
+  "记录金币钱包的实际净变化。可能包括市场预付款、领取、退款、商店及挂机金币；同批变化是线索，不一定证明因果；旧记录没有保留余额及物品明细。": "Tracks actual wallet changes, including listing deposits, claims, refunds, shop purchases and activity coins. Changes in the same message are clues, not proof of cause. Older records may lack balances and item details.",
+  "未记录房间进度（旧记录无法补录）。": "No room progress recorded (older history cannot be reconstructed).",
+  "尚未获得角色数据，请刷新游戏后重试。": "Character data unavailable. Refresh the game and try again.",
+  "查看当前商品、当前强化等级的个人买卖记录": "View your trade history for this item and enhancement level",
+  "尚未找到此行动的原生图标": "Native action icon unavailable",
+  "开始时间必须早于结束时间。": "Start time must precede end time.",
+  "当前查看范围没有挂机流水。": "No activity recorded in this time range.",
+  "市场成交与钱包变化不重复计入挂机净值。": "Market fills and wallet changes are not added to activity net value.",
+  "部分物品缺价，合计不完整": "Some prices are missing; total is incomplete",
+  "市场价格尚未加载": "Market prices not loaded",
+  "按当前市场快照估值：": "Valued at current market snapshot: ",
+  "按市场快照估算": "Estimated using market snapshot",
+  "项缺价，合计不完整": "items without prices; total incomplete",
+  "（时间、金额吻合；非因果确认）": " (matching time and amount; cause not confirmed)",
+  "标记清理（未观察到进入）": "Marked cleared (entry not observed)",
+  "开始观察（此前进度未知）": "Observation started (prior progress unknown)",
+  "进行中 · 起点估算": "In progress · estimated start",
+  "按已记录消息估算": "Estimated from recorded messages",
+  "迷宫状态结束": "Labyrinth state ended",
+  "持续记录中": "Recording",
+  "写入失败：": "Write failed: ",
+  "浏览器存储异常": "Browser storage error",
+  "读取失败：": "Read failed: ",
+  "导出失败：": "Export failed: ",
+  "存储异常": "Storage error",
+  "个人成交历史": "Trade History",
+  "挂机流水": "Idle Ledger",
+  "挂机时间线": "Activity Timeline",
+  "市场交易": "Market Trades",
+  "金币流水": "Coin Ledger",
+  "总览": "Overview",
+  "刷新": "Refresh",
+  "导出 JSON": "Export JSON",
+  "全部流水": "All history",
+  "最近24小时": "Last 24 hours",
+  "最近1小时": "Last hour",
+  "最近8小时": "Last 8 hours",
+  "最近7天": "Last 7 days",
+  "最近30天": "Last 30 days",
+  "读取记录中…": "Loading history…",
+  "加载中…": "Loading…",
+  "买入记录": "Buy History",
+  "卖出记录": "Sell History",
+  "暂无此商品的买入记录。": "No buy history for this item.",
+  "暂无此商品的卖出记录。": "No sell history for this item.",
+  "上次买入订单单价": "Last buy order price",
+  "上次卖出订单单价": "Last sell order price",
+  "平均到账单价": "Avg. proceeds per unit",
+  "平均购买单价": "Avg. purchase price",
+  "累计买入数量": "Total bought",
+  "累计卖出数量": "Total sold",
+  "总到账": "Total proceeds",
+  "总支出": "Total spent",
+  "挂机产值（估算）": "Activity value (est.)",
+  "挂机消耗（估算）": "Activity costs (est.)",
+  "挂机净值（估算）": "Activity net (est.)",
+  "市场买入（成交估算）": "Market buys (est.)",
+  "市场卖出（含估算）": "Market sales (incl. est.)",
+  "钱包金币变化": "Wallet change",
+  "获得经验": "XP gained",
+  "迷宫探索明细": "Labyrinth details",
+  "楼层 / 房间": "Floor / Room",
+  "探索迷宫": "Explore Labyrinth",
+  "生活技能": "Skilling",
+  "下层入口": "Descend",
+  "未知层": "Unknown floor",
+  "进入该层": "Entered floor",
+  "已清理": "Cleared",
+  "进入 ×": "Entries ×",
+  "失败 ×": "Failures ×",
+  "推荐 Lv.": "Recommended Lv.",
+  "宝藏": "Treasure",
+  "起点": "Start",
+  "房间": "Room",
+  "迷宫": "Labyrinth",
+  "战斗": "Combat",
+  "收获": "Gains",
+  "消耗 / 支出": "Costs / Spending",
+  "支出金额": "Amount spent",
+  "到账金额": "Proceeds",
+  "支出": "Costs",
+  "净值": "Net",
+  "经验": "XP",
+  "技能": "Skill",
+  "物品": "Item",
+  "获得": "Gained",
+  "消耗估算": "Est. cost",
+  "产值估算": "Est. value",
+  "消耗": "Used",
+  "缺价": "No price",
+  "无记录": "No records",
+  "饮品 ×": "Drinks ×",
+  "进行中": "In progress",
+  "已结束": "Ended",
+  "同批变化 / 线索": "Related changes / clues",
+  "金币变化": "Coin change",
+  "变动后余额": "Balance after",
+  "市场买入（匹配）": "Market buy (matched)",
+  "来源未确认": "Unconfirmed source",
+  "未记录其他变化": "No related changes recorded",
+  "匹配买入：": "Matched buy: ",
+  "待领取金币减少 ": " · Unclaimed coins decreased ",
+  "成交增加 ": "Filled +",
+  "新观察到的": "newly observed ",
+  "同批": "Same-message ",
+  "卖单": "Sell listing",
+  "买单": "Buy listing",
+  "订单": "Order",
+  "待领取金币增量": "Increase in unclaimed coins",
+  "成交数量": "Quantity",
+  "订单单价": "Order price",
+  "收到时间": "Received at",
+  "金额": "Amount",
+  "依据": "Basis",
+  "类型": "Type",
+  "买入": "Buy",
+  "卖出": "Sell",
+  "（含估算）": " (incl. est.)",
+  "（估算）": " (est.)",
+  "估算": "Estimated",
+  "时间": "Time",
+  "内容": "Activity",
+  "结果": "Result",
+  "来源": "Source",
+  "库存变化": "Inventory change",
+  "市场订单更新": "Market listing update",
+  "行动完成": "Action completed",
+  "开箱": "Loot opened",
+  "饮品消耗": "Drink consumption",
+  "行动队列更新": "Action queue update",
+  "消耗品加成更新": "Consumable buff update",
+  "消耗品栏更新": "Consumable slot update",
+  "饮品栏更新": "Drink slot update",
+  "未归属经验": "Unattributed XP",
+  "未识别行动": "Unknown activity",
+  "冰霜巫师":"Ice Sorcerer",
+  "绛红奶牛":"Crimson Cow",
+  "神圣奶酪":"Holy Cheese",
+  "奶牛":"Cow",
+  "切换行动": "Action switched",
+  "行动结束": "Action ended",
+  "重新连接": "Reconnected",
+  "断线": "Disconnected",
+  " 条记录": " records",
+  " 至 ": " to ",
+  "；": "; ",
+  "。": ". "
+};
+  const uiPattern=new RegExp(Object.keys(englishUI).sort((a,b)=>b.length-a.length).map(k=>k.replace(/[.*+?^${}()|[\]\\]/g,ch=>'\\'+ch)).join('|'),'g');
+  const ui=value=>chineseUI()?String(value):String(value).replace(uiPattern,k=>englishUI[k]);
   const knownNames={
     'Milking':'挤奶','Foraging':'采摘','Woodcutting':'伐木','Cheesesmithing':'奶酪锻造','Crafting':'制作','Tailoring':'缝纫','Cooking':'烹饪','Brewing':'冲泡','Alchemy':'炼金','Enhancing':'强化','Stamina':'耐力','Intelligence':'智力','Attack':'攻击','Defense':'防御','Melee':'近战','Ranged':'远程','Magic':'魔法','Explore':'探索迷宫',
     'Ice Sorcerer':'冰霜巫师','Cow':'奶牛','Crimson Cow':'绛红奶牛','Holy Cheese':'神圣奶酪',
@@ -235,7 +400,15 @@
     const original=clientData?.itemDetailMap?.[id]?.name||clientData?.actionDetailMap?.[id]?.name||clientData?.combatMonsterDetailMap?.[id]?.name||clientData?.skillDetailMap?.[id]?.name;
     const tail=id.split('/').pop()?.replace(/_/g,' ');
     const normalized=tail?.split(' ').map(w=>w.charAt(0).toUpperCase()+w.slice(1)).join(' ');
-    const name=translationFor(id)||nameCache.get(id)||knownNames[original]||knownNames[id]||knownNames[normalized]||original||tail;
+    let name;
+    if(chineseUI())name=translationFor(id)||nameCache.get(id)||knownNames[original]||knownNames[id]||knownNames[normalized]||original||tail;
+    else if(id.startsWith('/')) {
+      const ns=id.startsWith('/items/')?'itemNames':id.startsWith('/skills/')?'skillNames':id.startsWith('/actions/')?'actionNames':'monsterNames';
+      let translated;
+      try{const k=ns+'.'+id,v=gameI18n?.t(k,{lng:'en'});if(v&&v!==k&&!isChinese(v))translated=v;}catch{}
+      name=translated||(!isChinese(original)&&original)||normalized;
+      if(id==='/actions/labyrinth/explore')name='Explore Labyrinth';
+    } else name=isChinese(id)?ui(id):id.includes('_')?ui(knownNames[id]||id):id;
     return (name||h)+(Number(enhancement)?' +'+enhancement:'');
   }
   function learnVisibleNames() {
@@ -670,9 +843,9 @@
     return { gain, used, missing };
   }
   const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-  const fmt = x => x == null ? '—' : Math.abs(x) >= 1e9 ? (x/1e9).toFixed(2)+'B' : Math.abs(x) >= 1e6 ? (x/1e6).toFixed(2)+'M' : Math.abs(x) >= 1e3 ? (x/1e3).toFixed(2)+'K' : Math.round(x).toLocaleString();
-  const exactNum = n => Number(n || 0).toLocaleString();
-  const date = t => new Date(t).toLocaleString('zh-CN',{hour12:false});
+  const fmt = x => x == null ? '—' : Math.abs(x) >= 1e9 ? (x/1e9).toFixed(2)+'B' : Math.abs(x) >= 1e6 ? (x/1e6).toFixed(2)+'M' : Math.abs(x) >= 1e3 ? (x/1e3).toFixed(2)+'K' : Math.round(x).toLocaleString(locale());
+  const exactNum = n => Number(n || 0).toLocaleString(locale());
+  const date = t => new Date(t).toLocaleString(locale(),{hour12:false});
   const signed = n => (n > 0 ? '+' : '') + fmt(n);
   function dates() {
     const now = Date.now();
@@ -685,19 +858,19 @@
     const rows = [...items].map(([k,v]) => { const p = valuation(new Map([[k,v]])); return { k,v,p }; });
     const columns=[['name','物品'],['gain','获得'],['used','消耗'],['value','产值估算'],['cost','消耗估算']];
     const value=r=>({name:getName(r.k),gain:r.v.gain,used:r.v.used,value:r.v.gain&&quote(r.k,true)==null?null:r.p.gain,cost:r.v.used&&quote(r.k,false)==null?null:r.p.used,total:r.p.gain+r.p.used})[itemSort.key];
-    rows.sort((a,b)=>{const x=value(a),y=value(b);return x==null?(y==null?0:1):y==null?-1:itemSort.dir*(typeof x==='string'?x.localeCompare(y,'zh-CN'):x-y)||getName(a.k).localeCompare(getName(b.k),'zh-CN');});
+    rows.sort((a,b)=>{const x=value(a),y=value(b);return x==null?(y==null?0:1):y==null?-1:itemSort.dir*(typeof x==='string'?x.localeCompare(y,locale()):x-y)||getName(a.k).localeCompare(getName(b.k),locale());});
     let headerIndex=0;
     return table(columns.map(c=>c[1]), rows.map(({k,v,p})=>[esc(getName(k)),`<span class="positive">${exactNum(v.gain)}</span>`,`<span class="negative">${exactNum(v.used)}</span>`,v.gain && quote(k,true)==null?'缺价':fmt(p.gain),v.used && quote(k,false)==null?'缺价':fmt(p.used)])).replace(/<th>[^<]*<\/th>/g,(_,i)=>{const col=columns[headerIndex++];return '<th aria-sort="'+(itemSort.key===col[0]?(itemSort.dir===1?'ascending':'descending'):'none')+'"><button class="ledger-sort" data-sort="'+col[0]+'">'+col[1]+' '+(itemSort.key===col[0]?(itemSort.dir===1?'▲':'▼'):'↕')+'</button></th>';});
   }
   const metric = (label,value,cls='')=>`<div class="metric"><small>${label}</small><strong class="${cls}">${value}</strong></div>`;
-  const shortTime=t=>new Date(t).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
-  const dayText=t=>new Date(t).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'});
+  const shortTime=t=>new Date(t).toLocaleTimeString(locale(),{hour:'2-digit',minute:'2-digit',hour12:false});
+  const dayText=t=>new Date(t).toLocaleDateString(locale(),{month:'2-digit',day:'2-digit'});
   function timeRange(a,b) {
     const first=dayText(a),last=dayText(b);
     return first+' '+shortTime(a)+'–'+(first===last?'':last+' ')+shortTime(b);
   }
   function elapsed(a,b) {
-    let m=Math.max(0,Math.floor((b-a)/60000));return m>=60?Math.floor(m/60)+'小时'+(m%60?m%60+'分':''):m+'分钟';
+    let m=Math.max(0,Math.floor((b-a)/60000));if(!chineseUI())return m>=60?Math.floor(m/60)+'h'+(m%60?' '+m%60+'m':''):m+'m';return m>=60?Math.floor(m/60)+'小时'+(m%60?m%60+'分':''):m+'分钟';
   }
   function sideList(items,gain) {
     const qty=gain?'gain':'used';
@@ -712,8 +885,8 @@
     if(!g.labyrinth.length)return html+(isLabAction(g.action)?'<div class="session-extra ledger-note">未记录房间进度（旧记录无法补录）。</div>':'');
     const types={combat:'战斗',skilling:'生活技能',treasure:'宝藏',start:'起点',descend:'下层入口'};
     html+='<div class="session-extra"><h4>迷宫探索明细</h4>'+table(['时间','楼层 / 房间','内容','结果'],g.labyrinth.slice().sort((a,b)=>a.time-b.time).map(e=>{
-      const floor=e.floor==null?'未知层':'第 '+e.floor+' 层';
-      const room=e.kind==='room'?' · '+(e.y+1)+'行'+(e.x+1)+'列':'';
+      const floor=e.floor==null?'未知层':chineseUI()?'第 '+e.floor+' 层':'Floor '+e.floor;
+      const room=e.kind==='room'?(chineseUI()?' · '+(e.y+1)+'行'+(e.x+1)+'列':' · R'+(e.y+1)+' C'+(e.x+1)):'';
       const type=e.roomType?.split('/').pop();
       const content=e.kind==='room'?[(types[type]||type||'房间'),e.monsterHrid?getName(e.monsterHrid):e.skillHrid?getName(e.skillHrid):'',e.level!=null?'推荐 Lv.'+e.level:''].filter(Boolean).join(' · '):'迷宫';
       const result=e.kind==='room'?[e.entered?'进入 ×'+e.entered:'',e.failed?'失败 ×'+e.failed:'',e.cleared?(e.confirmedEntry?'已清理':'标记清理（未观察到进入）'):''].filter(Boolean).join(' · '):e.kind==='floor'?'进入该层':e.kind==='exit'?'迷宫状态结束':'开始观察（此前进度未知）';
@@ -760,26 +933,26 @@
   async function render() {
     if (!panel) return;
     const marker = ++renderVersion, body = panel.querySelector('.ledger-body'), meta = panel.querySelector('.ledger-meta');
-    if (!current) { body.textContent = status; return; }
+    if (!current) { body.textContent = ui(status); return; }
     refreshData(); learnVisibleNames(); prepareTranslations(); prepareIcons();
-    const [start,end] = dates(); if (start > end) { body.textContent='开始时间必须早于结束时间。'; return; }
-    let rows; try { rows = await query(current.character,start,end); } catch(e) { body.textContent='读取失败：'+e.message; return; }
+    const [start,end] = dates(); if (start > end) { body.textContent=ui('开始时间必须早于结束时间。'); return; }
+    let rows; try { rows = await query(current.character,start,end); } catch(e) { body.textContent=ui('读取失败：')+e.message; return; }
     if (!panel || marker !== renderVersion) return;
     const s = summarize(rows), v = valuation(s.items);
-    meta.textContent = `${storageFailed ? '⚠ 存储异常 · ' : ''}${status} · ${date(start)} 至 ${date(end)} · ${rows.length} 条记录`;
+    meta.textContent = ui(`${storageFailed ? '⚠ 存储异常 · ' : ''}${status} · ${date(start)} 至 ${date(end)} · ${rows.length} 条记录`);
     if (kind === 'summary') {
-      body.innerHTML = `<div class="metrics">${metric('挂机产值（估算）',fmt(v.gain),'positive')}${metric('挂机消耗（估算）',fmt(v.used),'negative')}${metric('挂机净值（估算）',signed(v.gain-v.used))}${metric('市场买入（成交估算）',fmt(s.bought),'negative')}${metric('市场卖出（含估算）',fmt(s.sold),'positive')}${metric('钱包金币变化',signed(s.wallet))}</div><p class="ledger-note">${marketAt ? '按当前市场快照估值：'+esc(date(marketAt)) : '市场价格尚未加载'}${v.missing ? ` · ${v.missing} 项缺价，合计不完整` : ''}。市场成交与钱包变化不重复计入挂机净值。</p>${itemTable(s.items)}`;
+      body.innerHTML=ui(`<div class="metrics">${metric('挂机产值（估算）',fmt(v.gain),'positive')}${metric('挂机消耗（估算）',fmt(v.used),'negative')}${metric('挂机净值（估算）',signed(v.gain-v.used))}${metric('市场买入（成交估算）',fmt(s.bought),'negative')}${metric('市场卖出（含估算）',fmt(s.sold),'positive')}${metric('钱包金币变化',signed(s.wallet))}</div><p class="ledger-note">${marketAt ? '按当前市场快照估值：'+esc(date(marketAt)) : '市场价格尚未加载'}${v.missing ? ` · ${v.missing} 项缺价，合计不完整` : ''}。市场成交与钱包变化不重复计入挂机净值。</p>${itemTable(s.items)}`);
     } else if (kind === 'actions') {
       const scroll=body.scrollTop;
       body.querySelectorAll('details[data-session-key]').forEach(d=>{if(d.open)expandedSessions.add(d.dataset.sessionKey);else expandedSessions.delete(d.dataset.sessionKey);});
-      body.innerHTML=timelineCards(buildTimeline(rows,current.run?.runId,end));
+      body.innerHTML=ui(timelineCards(buildTimeline(rows,current.run?.runId,end)));
       body.scrollTop=scroll;
     } else if (kind === 'trades') {
-      body.innerHTML = `<p class="ledger-note">成交额优先使用卖单待领取金币正增量，否则按订单单价估算；买单可能以更优价格成交。挂单未成交、领取和退款不重复算成交。</p>`+table(['收到时间','类型','物品','成交数量','订单单价','金额','依据'],s.trades.slice().reverse().map(r=>[esc(date(r.time)),r.sell?'<span class="positive">卖出</span>':'<span class="negative">买入</span>',esc(getName(r.key)),exactNum(r.quantity),exactNum(r.price),exactNum(r.amount),r.exact?'待领取金币增量':'估算']));
+      body.innerHTML=ui(`<p class="ledger-note">成交额优先使用卖单待领取金币正增量，否则按订单单价估算；买单可能以更优价格成交。挂单未成交、领取和退款不重复算成交。</p>`+table(['收到时间','类型','物品','成交数量','订单单价','金额','依据'],s.trades.slice().reverse().map(r=>[esc(date(r.time)),r.sell?'<span class="positive">卖出</span>':'<span class="negative">买入</span>',esc(getName(r.key)),exactNum(r.quantity),exactNum(r.price),exactNum(r.amount),r.exact?'待领取金币增量':'估算'])));
     } else {
       const matchedBuys=matchWalletBuys(rows);
       const flows=rows.flatMap(r=>r.type==='wallet'?[r]:r.type==='action'?r.changes.filter(c=>c.key===COIN+'::0').map(c=>({...r,delta:c.q,before:c.before,after:c.after,source:r.action})):[]).reverse();
-      body.innerHTML='<p class="ledger-note">记录金币钱包的实际净变化。可能包括市场预付款、领取、退款、商店及挂机金币；同批变化是线索，不一定证明因果；旧记录没有保留余额及物品明细。</p>'+table(['时间','金币变化','变动后余额','来源','同批变化 / 线索'],flows.map(r=>[esc(date(r.time)),`<span title="${r.before!=null?esc(exactNum(r.before)+' → '+exactNum(r.after)):''}" class="${r.delta>0?'positive':'negative'}">${signed(r.delta)}</span>`,r.after!=null?exactNum(r.after):'—',esc(matchedBuys.has(r)?'市场买入（匹配）':r.source==='items_updated'?'来源未确认':getName(r.source)),walletDetail(r,matchedBuys.get(r))]));
+      body.innerHTML=ui('<p class="ledger-note">记录金币钱包的实际净变化。可能包括市场预付款、领取、退款、商店及挂机金币；同批变化是线索，不一定证明因果；旧记录没有保留余额及物品明细。</p>'+table(['时间','金币变化','变动后余额','来源','同批变化 / 线索'],flows.map(r=>[esc(date(r.time)),`<span title="${r.before!=null?esc(exactNum(r.before)+' → '+exactNum(r.after)):''}" class="${r.delta>0?'positive':'negative'}">${signed(r.delta)}</span>`,r.after!=null?exactNum(r.after):'—',esc(matchedBuys.has(r)?'市场买入（匹配）':r.source==='items_updated'?'来源未确认':getName(r.source)),walletDetail(r,matchedBuys.get(r))])));
     }
   }
   // Personal history is a read-only view of the same ledger database.
@@ -814,12 +987,12 @@
   async function openMarketHistory(key){
     closeHistory();const token=++historyToken;
     const character=current?.character;
-    historyPanel=document.createElement('div');historyPanel.id='mwi-ledger-market-history';
-    historyPanel.innerHTML='<section class="history-dialog" role="dialog" aria-modal="true" aria-label="个人成交历史"><header><b>'+esc(getName(key))+' · 个人成交历史</b><button type="button" data-close>×</button></header><nav><button type="button" data-side="buy" class="selected">买入记录</button><button type="button" data-side="sell">卖出记录</button></nav><div class="history-content">读取记录中…</div><footer>仅显示本浏览器为当前角色记录的成交，按收到服务器消息的时间排列；不含未成交挂单。估算金额不一定等于实际支付或到账金额。</footer></section>';
+    historyPanel=document.createElement('div');historyPanel.id='mwi-ledger-market-history';historyPanel.lang=locale();
+    historyPanel.innerHTML=ui('<section class="history-dialog" role="dialog" aria-modal="true" aria-label="个人成交历史"><header><b>'+esc(getName(key))+' · 个人成交历史</b><button type="button" data-close>×</button></header><nav><button type="button" data-side="buy" class="selected">买入记录</button><button type="button" data-side="sell">卖出记录</button></nav><div class="history-content">读取记录中…</div><footer>仅显示本浏览器为当前角色记录的成交，按收到服务器消息的时间排列；不含未成交挂单。估算金额不一定等于实际支付或到账金额。</footer></section>');
     const dialog=historyPanel;document.body.append(dialog);
     dialog.addEventListener('click',e=>{if(e.target===dialog||e.target.closest('[data-close]'))closeHistory();});
     const body=dialog.querySelector('.history-content');
-    if(!character){body.textContent='尚未获得角色数据，请刷新游戏后重试。';return;}
+    if(!character){body.textContent=ui('尚未获得角色数据，请刷新游戏后重试。');return;}
     let rows;
     try{rows=(await query(character,0,Date.now())).filter(r=>r.type==='trade'&&r.key===key);}catch(e){if(historyPanel===dialog)body.textContent='读取失败：'+e.message;return;}
     if(token!==historyToken||historyPanel!==dialog)return;
@@ -827,13 +1000,13 @@
     function show(){
       const stats=historyStats(rows,sell),verb=sell?'卖出':'买入';
       dialog.querySelectorAll('[data-side]').forEach(b=>b.classList.toggle('selected',(b.dataset.side==='sell')===sell));
-      if(!stats.selected.length){body.textContent='暂无此商品的'+verb+'记录。';return;}
+      if(!stats.selected.length){body.textContent=ui('暂无此商品的'+verb+'记录。');return;}
       const latest=stats.latest,amountLabel=sell?'总到账':'总支出';
-      body.innerHTML='<div class="history-metrics">'+metric('上次'+verb+'订单单价',exactNum(latest.price),'')+
-        metric((sell?'平均到账单价':'平均购买单价')+(stats.estimated?'（估算）':''),stats.avg.toLocaleString('zh-CN',{maximumFractionDigits:2}),'')+
+      body.innerHTML=ui('<div class="history-metrics">'+metric('上次'+verb+'订单单价',exactNum(latest.price),'')+
+        metric((sell?'平均到账单价':'平均购买单价')+(stats.estimated?'（估算）':''),stats.avg.toLocaleString(locale(),{maximumFractionDigits:2}),'')+
         metric('累计'+verb+'数量',exactNum(stats.quantity),'')+
         metric(amountLabel+(stats.estimated?'（含估算）':''),exactNum(stats.amount),sell?'positive':'negative')+
-        '</div>'+table(['收到时间','成交数量','订单单价',sell?'到账金额':'支出金额','依据'],stats.selected.map(r=>[esc(date(r.time)),exactNum(r.quantity),exactNum(r.price),'<b class="'+(sell?'positive':'negative')+'">'+exactNum(r.amount)+'</b>',r.exact?'待领取金币增量':'估算']));
+        '</div>'+table(['收到时间','成交数量','订单单价',sell?'到账金额':'支出金额','依据'],stats.selected.map(r=>[esc(date(r.time)),exactNum(r.quantity),exactNum(r.price),'<b class="'+(sell?'positive':'negative')+'">'+exactNum(r.amount)+'</b>',r.exact?'待领取金币增量':'估算'])));
     }
     dialog.addEventListener('click',e=>{const side=e.target.closest('[data-side]');if(side){sell=side.dataset.side==='sell';show();}});
     show();
@@ -844,26 +1017,30 @@
       const identity=marketIdentity(root);
       const existing=root.querySelector('.mwi-ledger-history-button');
       if(!identity){existing?.remove();continue;}
-      if(existing&&existing.parentNode===identity.element)continue;
+      const info=identity.element.closest('[class*="MarketplacePanel_infoContainer"]');
+      const listings=info?.parentElement;
+      const listingButtons=listings?.querySelector('[class*="MarketplacePanel_newListingButtonsContainer"]');
+      if(!info||!listingButtons||!listingButtons.getClientRects().length){existing?.remove();continue;}
+      if(existing&&existing.parentNode===info){if(existing.textContent!==ui('个人成交历史'))existing.textContent=ui('个人成交历史');existing.title=ui('查看当前商品、当前强化等级的个人买卖记录');continue;}
       existing?.remove();
-      const b=document.createElement('button');b.type='button';b.className='mwi-ledger-history-button';b.textContent='个人成交历史';
-      b.title='查看当前商品、当前强化等级的个人买卖记录';
+      const b=document.createElement('button');b.type='button';b.className='mwi-ledger-history-button';b.textContent=ui('个人成交历史');
+      b.title=ui('查看当前商品、当前强化等级的个人买卖记录');
       b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();const now=marketIdentity(root);if(now)openMarketHistory(now.key);});
-      // Keep button inside the selected-item header, not inside a buy/sell control.
-      identity.element.append(b);
+      // The native info grid has a free right-hand column above the buy listing.
+      info.append(b);
     }
   }
   async function exportRows() {
     if (!current) return; const [start,end] = dates(); if (start>end) return;
     const rows=await query(current.character,start,end);
     const blob=new Blob([JSON.stringify({ character:current.character,start,end,rows },null,2)],{type:'application/json'});
-    const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=`MWI-挂机流水-${new Date().toISOString().slice(0,10)}.json`; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=`MWI-${chineseUI()?'挂机流水':'Idle-Ledger'}-${new Date().toISOString().slice(0,10)}.json`; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
   }
   function close() { panel?.remove(); panel=null; renderVersion++; }
   function open() {
     if (panel) { close(); return; }
-    panel=document.createElement('div'); panel.id='mwi-idle-ledger-panel';
-    panel.innerHTML=`<div class="ledger-dialog" role="dialog" aria-label="挂机流水"><header><b>挂机流水</b><button data-act="refresh">刷新</button><button data-act="export">导出 JSON</button><button data-act="close">×</button></header><div class="ledger-toolbar"><select data-role="range"><option value="all">全部流水</option><option value="24">最近24小时</option><option value="1">最近1小时</option><option value="8">最近8小时</option><option value="168">最近7天</option><option value="720">最近30天</option></select></div><div class="ledger-meta"></div><nav><button data-kind="summary">总览</button><button data-kind="actions">挂机时间线</button><button data-kind="trades">市场交易</button><button data-kind="wallet">金币流水</button></nav><div class="ledger-body">加载中…</div><footer>安装并刷新后自动记录；切换查看范围不会影响记录。流水保存在本浏览器，不自动删除。经验、迷宫进度和茶水仅记录服务器可确认的数据；旧记录不补算。</footer></div>`;
+    panel=document.createElement('div'); panel.id='mwi-idle-ledger-panel';panel.lang=locale();
+    panel.innerHTML=ui(`<div class="ledger-dialog" role="dialog" aria-label="挂机流水"><header><b>挂机流水</b><button data-act="refresh">刷新</button><button data-act="export">导出 JSON</button><button data-act="close">×</button></header><div class="ledger-toolbar"><select data-role="range"><option value="all">全部流水</option><option value="24">最近24小时</option><option value="1">最近1小时</option><option value="8">最近8小时</option><option value="168">最近7天</option><option value="720">最近30天</option></select></div><div class="ledger-meta"></div><nav><button data-kind="summary">总览</button><button data-kind="actions">挂机时间线</button><button data-kind="trades">市场交易</button><button data-kind="wallet">金币流水</button></nav><div class="ledger-body">加载中…</div><footer>安装并刷新后自动记录；切换查看范围不会影响记录。流水保存在本浏览器，不自动删除。经验、迷宫进度和茶水仅记录服务器可确认的数据；旧记录不补算。</footer></div>`);
     document.body.append(panel); panel.querySelector('[data-role=range]').value=range;
     function tabs(){panel.querySelectorAll('[data-kind]').forEach(b=>b.classList.toggle('selected', b.dataset.kind===kind));} tabs();
     panel.addEventListener('click',e=>{
@@ -872,7 +1049,7 @@
       if(b.dataset.kind){kind=b.dataset.kind;tabs();render();return;}
       if(b.dataset.act==='close'){close();return;}
       if(b.dataset.act==='refresh'){refreshMarket().finally(render);return;}
-      if(b.dataset.act==='export'){exportRows().catch(e=>{if(panel)panel.querySelector('.ledger-meta').textContent='导出失败：'+e.message;});return;}
+      if(b.dataset.act==='export'){exportRows().catch(e=>{if(panel)panel.querySelector('.ledger-meta').textContent=ui('导出失败：')+e.message;});return;}
     });
     panel.addEventListener('toggle',e=>{
       const d=e.target;if(!d?.dataset?.sessionKey)return;
@@ -883,13 +1060,22 @@
   }
   function mount() {
     if(!document.body || document.getElementById('mwi-idle-ledger-button'))return;
-    const style=document.createElement('style');style.textContent=`#mwi-idle-ledger-button{position:fixed;right:0;top:58%;z-index:9998;writing-mode:vertical-rl;padding:9px 4px;background:#232749;color:#8dddc6;border:1px solid #6ab3a3;border-right:0;border-radius:6px 0 0 6px;cursor:pointer;font:13px system-ui}#mwi-idle-ledger-panel{position:fixed;inset:0;z-index:100000;background:#0009;display:grid;place-items:center;color:#e7ebf6;font:13px system-ui}#mwi-idle-ledger-panel .ledger-dialog{width:min(990px,95vw);max-height:88vh;display:flex;flex-direction:column;border:1px solid #46516e;border-radius:10px;background:#1c213b;overflow:hidden;box-shadow:0 14px 50px #0009}#mwi-idle-ledger-panel header,#mwi-idle-ledger-panel nav,#mwi-idle-ledger-panel .ledger-toolbar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid #333b57;flex-wrap:wrap}#mwi-idle-ledger-panel header b{font-size:17px;flex:1}#mwi-idle-ledger-panel button,#mwi-idle-ledger-panel select,#mwi-idle-ledger-panel input{font:inherit;color:#dae2f5;background:#303959;border:1px solid #536181;border-radius:4px;padding:5px 9px}#mwi-idle-ledger-panel button{cursor:pointer}#mwi-idle-ledger-panel .selected{background:#477e72;color:#fff}#mwi-idle-ledger-panel .ledger-meta,#mwi-idle-ledger-panel footer{font-size:11px;color:#a5afc9;padding:7px 14px}#mwi-idle-ledger-panel .ledger-body{overflow:auto;padding:12px 14px;min-height:150px}#mwi-idle-ledger-panel .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}#mwi-idle-ledger-panel .metric{background:#262e49;padding:10px;border-radius:6px;display:grid;gap:6px}#mwi-idle-ledger-panel small,#mwi-idle-ledger-panel .ledger-note{color:#abb9d4}#mwi-idle-ledger-panel strong{font-size:20px}#mwi-idle-ledger-panel .positive{color:#8ee2b9}#mwi-idle-ledger-panel .negative{color:#f2a5a5}#mwi-idle-ledger-panel table{border-collapse:collapse;width:100%;font-size:12px}#mwi-idle-ledger-panel th,#mwi-idle-ledger-panel td{text-align:left;padding:7px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel th{color:#aebbd5;position:sticky;top:0;background:#242b44}#mwi-idle-ledger-panel summary{cursor:pointer;padding:12px 6px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel footer{border-top:1px solid #333b57}#mwi-idle-ledger-panel .ledger-session{border:1px solid #39445f;border-radius:6px;margin-bottom:5px;background:#202741}#mwi-idle-ledger-panel .session-header{display:grid;grid-template-columns:12px minmax(240px,1fr) 398px;align-items:center;column-gap:8px;padding:7px 10px;white-space:nowrap;list-style:none;border:0;overflow-x:auto;min-width:0;scrollbar-width:thin}#mwi-idle-ledger-panel .session-header::-webkit-details-marker{display:none}#mwi-idle-ledger-panel .session-header::before{content:'▸';color:#a5afc9;text-align:center}#mwi-idle-ledger-panel .ledger-session[open]>.session-header::before{content:'▾'}#mwi-idle-ledger-panel .ledger-session[open]>.session-header{border-bottom:1px solid #37425a}#mwi-idle-ledger-panel .session-main{display:grid;grid-template-columns:22px 94px minmax(0,1fr);align-items:center;gap:7px;min-width:0}#mwi-idle-ledger-panel .session-icon{display:block;width:22px;height:22px;flex:none}#mwi-idle-ledger-panel .session-icon-fallback{display:grid;place-items:center;color:#8da6c9;background:#303b58;border-radius:4px;font-size:14px}#mwi-idle-ledger-panel .session-main strong{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mwi-idle-ledger-panel .session-time{font-size:11px;color:#abb9d4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mwi-idle-ledger-panel .session-totals{display:grid;grid-template-columns:80px 96px 96px 102px;gap:8px;align-items:center;justify-content:end;font-variant-numeric:tabular-nums}#mwi-idle-ledger-panel .session-totals>span{display:grid;grid-template-columns:31px minmax(0,1fr);align-items:baseline;gap:4px}#mwi-idle-ledger-panel .session-totals small{font-size:10px;text-align:left}#mwi-idle-ledger-panel .session-totals b{font-size:13px;text-align:right;white-space:nowrap}#mwi-idle-ledger-panel .session-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:4px 10px 10px}#mwi-idle-ledger-panel .session-cols h4{font-size:12px;margin:9px 0 6px}#mwi-idle-ledger-panel .ledger-item{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(40px,auto);gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid #313b53;font-size:12px}#mwi-idle-ledger-panel .ledger-item small{text-align:right}#mwi-idle-ledger-panel .session-extra{padding:4px 10px 10px}#mwi-idle-ledger-panel .session-extra h4{margin:5px 0;font-size:12px;color:#c7d5ff}#mwi-idle-ledger-panel .xp{color:#b8b7ff}#mwi-idle-ledger-panel button.ledger-sort{border:0;background:none;padding:0;width:100%;text-align:left;color:inherit;font-size:12px}#mwi-idle-ledger-panel [hidden]{display:none!important}@media(max-width:600px){#mwi-idle-ledger-panel .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
-    style.textContent+=` .mwi-ledger-history-button{margin:4px 6px;padding:5px 9px;border:1px solid #637299;border-radius:4px;background:#303959;color:#dce5fa;font:12px system-ui;cursor:pointer;white-space:nowrap} .mwi-ledger-history-button:hover{background:#425275} #mwi-ledger-market-history{position:fixed;inset:0;z-index:100001;background:#0009;display:grid;place-items:center;color:#e7ebf6;font:13px system-ui}#mwi-ledger-market-history .history-dialog{width:min(780px,94vw);max-height:86vh;display:flex;flex-direction:column;background:#1c213b;border:1px solid #46516e;border-radius:9px;overflow:hidden;box-shadow:0 14px 50px #0009}#mwi-ledger-market-history header,#mwi-ledger-market-history nav{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid #333b57}#mwi-ledger-market-history header b{flex:1;font-size:16px}#mwi-ledger-market-history button{font:inherit;padding:5px 9px;color:#dae2f5;background:#303959;border:1px solid #536181;border-radius:4px;cursor:pointer}#mwi-ledger-market-history button.selected{background:#477e72;color:white}#mwi-ledger-market-history .history-content{padding:12px 14px;overflow:auto;min-height:64px}#mwi-ledger-market-history .history-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-bottom:12px}#mwi-ledger-market-history .metric{background:#262e49;padding:9px;border-radius:5px;display:grid;gap:6px}#mwi-ledger-market-history .metric small,#mwi-ledger-market-history footer{color:#abb9d4}#mwi-ledger-market-history .metric strong{font-size:17px;font-variant-numeric:tabular-nums}#mwi-ledger-market-history table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}#mwi-ledger-market-history th,#mwi-ledger-market-history td{text-align:right;padding:8px;border-bottom:1px solid #333b57;white-space:nowrap}#mwi-ledger-market-history th:first-child,#mwi-ledger-market-history td:first-child{text-align:left}#mwi-ledger-market-history th{color:#abb9d4;background:#242b44;position:sticky;top:0}#mwi-ledger-market-history .positive{color:#8ee2b9}#mwi-ledger-market-history .negative{color:#f2a5a5}#mwi-ledger-market-history footer{padding:9px 14px;border-top:1px solid #333b57;font-size:11px}@media(max-width:570px){#mwi-ledger-market-history .history-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
-    document.head?.append(style);const b=document.createElement('button');b.id='mwi-idle-ledger-button';b.textContent='挂机流水';b.onclick=open;document.body.append(b);
+    const style=document.createElement('style');style.textContent=`#mwi-idle-ledger-button{position:fixed;right:0;top:58%;z-index:9998;writing-mode:vertical-rl;padding:9px 4px;background:#232749;color:#8dddc6;border:1px solid #6ab3a3;border-right:0;border-radius:6px 0 0 6px;cursor:pointer;font:13px system-ui}#mwi-idle-ledger-panel{position:fixed;inset:0;z-index:100000;background:#0009;display:grid;place-items:center;color:#e7ebf6;font:13px system-ui}#mwi-idle-ledger-panel .ledger-dialog{width:min(990px,95vw);max-height:88vh;display:flex;flex-direction:column;border:1px solid #46516e;border-radius:10px;background:#1c213b;overflow:hidden;box-shadow:0 14px 50px #0009}#mwi-idle-ledger-panel header,#mwi-idle-ledger-panel nav,#mwi-idle-ledger-panel .ledger-toolbar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid #333b57;flex-wrap:wrap}#mwi-idle-ledger-panel header b{font-size:17px;flex:1}#mwi-idle-ledger-panel button,#mwi-idle-ledger-panel select,#mwi-idle-ledger-panel input{font:inherit;color:#dae2f5;background:#303959;border:1px solid #536181;border-radius:4px;padding:5px 9px}#mwi-idle-ledger-panel button{cursor:pointer}#mwi-idle-ledger-panel .selected{background:#477e72;color:#fff}#mwi-idle-ledger-panel .ledger-meta,#mwi-idle-ledger-panel footer{font-size:11px;color:#a5afc9;padding:7px 14px}#mwi-idle-ledger-panel .ledger-body{overflow:auto;padding:12px 14px;min-height:150px}#mwi-idle-ledger-panel .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}#mwi-idle-ledger-panel .metric{background:#262e49;padding:10px;border-radius:6px;display:grid;gap:6px}#mwi-idle-ledger-panel small,#mwi-idle-ledger-panel .ledger-note{color:#abb9d4}#mwi-idle-ledger-panel strong{font-size:20px}#mwi-idle-ledger-panel .positive{color:#8ee2b9}#mwi-idle-ledger-panel .negative{color:#f2a5a5}#mwi-idle-ledger-panel table{border-collapse:collapse;width:100%;font-size:12px}#mwi-idle-ledger-panel th,#mwi-idle-ledger-panel td{text-align:left;padding:7px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel th{color:#aebbd5;position:sticky;top:0;background:#242b44}#mwi-idle-ledger-panel summary{cursor:pointer;padding:12px 6px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel footer{border-top:1px solid #333b57}#mwi-idle-ledger-panel .ledger-session{border:1px solid #39445f;border-radius:6px;margin-bottom:5px;background:#202741}#mwi-idle-ledger-panel .session-header{display:grid;grid-template-columns:12px minmax(240px,1fr) 398px;align-items:center;column-gap:8px;padding:7px 10px;white-space:nowrap;list-style:none;border:0;overflow-x:auto;min-width:0;scrollbar-width:thin}#mwi-idle-ledger-panel .session-header::-webkit-details-marker{display:none}#mwi-idle-ledger-panel .session-header::before{content:'▸';color:#a5afc9;text-align:center}#mwi-idle-ledger-panel .ledger-session[open]>.session-header::before{content:'▾'}#mwi-idle-ledger-panel .ledger-session[open]>.session-header{border-bottom:1px solid #37425a}#mwi-idle-ledger-panel .session-main{display:grid;grid-template-columns:22px 94px minmax(0,1fr);align-items:center;gap:7px;min-width:0}#mwi-idle-ledger-panel .session-icon{display:block;width:22px;height:22px;flex:none}#mwi-idle-ledger-panel .session-icon-fallback{display:grid;place-items:center;color:#8da6c9;background:#303b58;border-radius:4px;font-size:14px}#mwi-idle-ledger-panel .session-main strong{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mwi-idle-ledger-panel .session-time{font-size:11px;color:#abb9d4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mwi-idle-ledger-panel .session-totals{display:grid;grid-template-columns:80px 96px 96px 102px;gap:8px;align-items:center;justify-content:end;font-variant-numeric:tabular-nums}#mwi-idle-ledger-panel .session-totals>span{display:grid;grid-template-columns:31px minmax(0,1fr);align-items:baseline;gap:4px}#mwi-idle-ledger-panel .session-totals small{font-size:10px;text-align:left}#mwi-idle-ledger-panel .session-totals b{font-size:13px;text-align:right;white-space:nowrap}#mwi-idle-ledger-panel .session-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:4px 10px 10px}#mwi-idle-ledger-panel .session-cols h4{font-size:12px;margin:9px 0 6px}#mwi-idle-ledger-panel .ledger-item{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(40px,auto);gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid #313b53;font-size:12px}#mwi-idle-ledger-panel .ledger-item small{text-align:right}#mwi-idle-ledger-panel .session-extra{padding:4px 10px 10px}#mwi-idle-ledger-panel .session-extra h4{margin:5px 0;font-size:12px;color:#c7d5ff}#mwi-idle-ledger-panel .xp{color:#b8b7ff}#mwi-idle-ledger-panel button.ledger-sort{border:0;background:none;padding:0;width:100%;text-align:left;color:inherit;font-size:12px}#mwi-idle-ledger-panel[lang=en-US] .session-main{grid-template-columns:22px 112px minmax(0,1fr)}#mwi-idle-ledger-panel[lang=en-US] .session-totals>span{grid-template-columns:35px minmax(0,1fr)}#mwi-idle-ledger-panel [hidden]{display:none!important}@media(max-width:600px){#mwi-idle-ledger-panel .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
+    style.textContent+=` .mwi-ledger-history-button{grid-row:2;grid-column:3;justify-self:end;align-self:end;margin:0 0 4px;padding:4px 8px;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;border:1px solid #637299;border-radius:4px;background:#303959;color:#dce5fa;font:12px system-ui;cursor:pointer;white-space:nowrap} .mwi-ledger-history-button:hover{background:#425275} #mwi-ledger-market-history{position:fixed;inset:0;z-index:100001;background:#0009;display:grid;place-items:center;color:#e7ebf6;font:13px system-ui}#mwi-ledger-market-history .history-dialog{width:min(780px,94vw);max-height:86vh;display:flex;flex-direction:column;background:#1c213b;border:1px solid #46516e;border-radius:9px;overflow:hidden;box-shadow:0 14px 50px #0009}#mwi-ledger-market-history header,#mwi-ledger-market-history nav{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid #333b57}#mwi-ledger-market-history header b{flex:1;font-size:16px}#mwi-ledger-market-history button{font:inherit;padding:5px 9px;color:#dae2f5;background:#303959;border:1px solid #536181;border-radius:4px;cursor:pointer}#mwi-ledger-market-history button.selected{background:#477e72;color:white}#mwi-ledger-market-history .history-content{padding:12px 14px;overflow:auto;min-height:64px}#mwi-ledger-market-history .history-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-bottom:12px}#mwi-ledger-market-history .metric{background:#262e49;padding:9px;border-radius:5px;display:grid;gap:6px}#mwi-ledger-market-history .metric small,#mwi-ledger-market-history footer{color:#abb9d4}#mwi-ledger-market-history .metric strong{font-size:17px;font-variant-numeric:tabular-nums}#mwi-ledger-market-history table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}#mwi-ledger-market-history th,#mwi-ledger-market-history td{text-align:right;padding:8px;border-bottom:1px solid #333b57;white-space:nowrap}#mwi-ledger-market-history th:first-child,#mwi-ledger-market-history td:first-child{text-align:left}#mwi-ledger-market-history th{color:#abb9d4;background:#242b44;position:sticky;top:0}#mwi-ledger-market-history .positive{color:#8ee2b9}#mwi-ledger-market-history .negative{color:#f2a5a5}#mwi-ledger-market-history footer{padding:9px 14px;border-top:1px solid #333b57;font-size:11px}@media(max-width:570px){#mwi-ledger-market-history .history-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
+    document.head?.append(style);const b=document.createElement('button');b.id='mwi-idle-ledger-button';b.textContent=ui('挂机流水');b.onclick=open;document.body.append(b);
   }
   document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(historyPanel)closeHistory();else if(panel)close();}});
   setInterval(()=>{mount();if(panel)render();},15000);
-  setInterval(mountMarketHistory,750);
+  let lastLocale=null;
+  setInterval(()=>{
+    const lang=locale();
+    if(lastLocale!==lang){
+      const b=document.getElementById('mwi-idle-ledger-button');if(b)b.textContent=ui('挂机流水');
+      if(lastLocale!==null){if(panel){close();open();}if(historyPanel)closeHistory();}
+      lastLocale=lang;
+    }
+    mountMarketHistory();
+  },750);
   setInterval(refreshMarket,30*60000); refreshMarket();
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount,{once:true});else mount();
 })();
