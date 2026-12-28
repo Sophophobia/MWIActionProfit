@@ -3,9 +3,9 @@
 // @name:en      [MWI] Target Output Estimate
 // @namespace    https://github.com/Sophophobia/MWIMods/target-output
 // @author       Sophophobia
-// @version      0.1.0
-// @description  按当前行动面板的产量与掉落概率，反算目标产出所需次数；仅手动填入次数，不执行游戏操作。
-// @description:en Estimate action count from displayed drop amounts and rates; fill count on demand, never start or stop actions.
+// @version      0.1.1
+// @description  按当前行动面板的产量与掉落概率，反算目标产出所需次数；输入目标数量时同步填入次数，不执行游戏操作。
+// @description:en Estimate action count from displayed drop amounts and rates; fill count when the user edits the target, never start or stop actions.
 // @homepageURL  https://github.com/Sophophobia/MWIMods
 // @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-target-output.user.js
 // @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-target-output.user.js
@@ -29,16 +29,16 @@
         { labels: ['稀有', 'Rare', 'Rare Drops'], random: true }
     ];
     const states = new WeakMap();
+    const preferredItems = new Map();
     const zh = {
-        title: '目标产出', amount: '新增数量', fill: '填入次数', per: '平均每次', actions: '次',
-        hint: '按概率期望估算，不保证实际产量。', done: '已填入次数，请自行开始或加入队列。',
-        fail: '无法填入，请手动输入显示的次数。', invalid: '请输入有效的目标数量。'
+        title: '目标产出', amount: '数量', amountLabel: '目标新增数量', per: '平均每次', actions: '次',
+        hint: '按概率期望估算，不保证实际产量；输入数量即可填入原生次数框。',
+        fail: '未填入', failTip: '无法填入，请手动输入建议次数。'
     };
     const en = {
-        title: 'Target output', amount: 'Amount to gain', fill: 'Fill count', per: 'Expected per action',
-        actions: 'actions', hint: 'Expected value only; actual drops may vary.',
-        done: 'Count filled. Start or queue it yourself.', fail: 'Could not fill; enter the count manually.',
-        invalid: 'Enter a valid target amount.'
+        title: 'Target', amount: 'Qty', amountLabel: 'Amount to gain', per: 'Expected per action',
+        actions: 'actions', hint: 'Expected value only; editing the target fills the original count field.',
+        fail: 'Not filled', failTip: 'Could not fill; enter the suggested count manually.'
     };
     const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
     const itemId = u => {
@@ -142,7 +142,7 @@
         if (input.hasAttribute('min') && n < Number(input.getAttribute('min'))) return false;
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
         if (!setter) return false;
-        // Only the original editable quantity field is changed, on an explicit click.
+        // Only the original editable quantity field is changed, on a trusted user input/change.
         // No WebSocket/network requests, no queue/start/stop clicks.
         setter.call(input, String(n));
         input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -159,57 +159,88 @@
         borderRadius: '3px', padding: '3px 5px', minWidth: '0', boxSizing: 'border-box'
     };
     function makeState(panel) {
+        // The native actionContainer is flex-direction: column. A 100% flex-basis
+        // here refers to HEIGHT, not width, and pushes the buttons out of their row.
         const box = el('div', '', {
-            gridColumn: '1 / -1', flex: '0 0 100%', width: '100%', boxSizing: 'border-box', margin: '5px 0',
-            padding: '6px 7px', border: '1px solid #3b4358', borderRadius: '4px',
-            background: 'rgba(75,90,135,.10)', fontSize: '12px', color: 'inherit'
+            display: 'flex', alignItems: 'center', gap: '5px',
+            flex: '0 0 auto', width: '100%', minWidth: '0', minHeight: '24px',
+            boxSizing: 'border-box', margin: '0', padding: '2px 0',
+            fontSize: '12px', lineHeight: '1.2', color: 'inherit'
         });
         box.className = ROOT;
-        const row = el('div', '', {display:'flex', alignItems:'center', gap:'5px', flexWrap:'wrap'});
-        const title = el('span', '', {fontWeight:'600', whiteSpace:'nowrap'});
-        const select = el('select', '', {...control, flex:'1 1 100px', maxWidth:'100%'});
-        const target = el('input', '', {...control, width:'75px'});
-        target.type = 'number'; target.min = '1'; target.step = '1'; target.inputMode = 'numeric';
-        const button = el('button', '', {...control, background:'#4457a7', cursor:'pointer', whiteSpace:'nowrap'});
-        button.type = 'button';
-        const detail = el('div', '', {marginTop:'4px', fontVariantNumeric:'tabular-nums', color:'#e9c477'});
-        const hint = el('div', '', {marginTop:'3px', opacity:'.76', fontSize:'11px'});
-        row.append(title, select, target, button); box.append(row, detail, hint);
-        const state = {box, title, select, target, button, detail, hint, items:[], lang:en, sig:'', action:'', message:''};
-        const update = () => {
-            state.message = '';
-            renderResult(state);
-        };
-        target.addEventListener('input', update);
-        select.addEventListener('change', update);
-        for (const name of ['keydown','keyup']) box.addEventListener(name, e => e.stopPropagation());
-        button.addEventListener('click', e => {
-            e.preventDefault(); e.stopPropagation();
+        const title = el('span', '', {fontWeight:'500', whiteSpace:'nowrap', flex:'0 0 auto', opacity:'.9'});
+        const select = el('select', '', {...control, flex:'1 1 0', width:'0', height:'24px', maxWidth:'100%'});
+        const target = el('input', '', {...control, flex:'0 0 76px', width:'76px', height:'24px', textAlign:'right'});
+        target.type = 'text'; target.inputMode = 'numeric'; target.autocomplete = 'off';
+        const detail = el('span', '', {
+            flex:'0 1 auto', minWidth:'60px', maxWidth:'38%', textAlign:'right', whiteSpace:'nowrap',
+            overflow:'hidden', textOverflow:'ellipsis', fontVariantNumeric:'tabular-nums', color:'#e9c477'
+        });
+        detail.setAttribute('aria-live', 'polite');
+        box.append(title, select, target, detail);
+        const state = {box, title, select, target, detail, items:[], lang:en, sig:'', action:'',
+            failed:false, applied:null, serial:0, pending:false};
+        function apply(e) {
             if (!e.isTrusted) return;
+            state.failed = false;
+            state.applied = null;
+            const serial = ++state.serial;
+            state.pending = false;
+            if (e.target === select) preferredItems.set(state.action, select.value);
             const now = readItems(panel).find(x => x.id === select.value);
-            const n = now && estimate(Number(target.value), now.expected);
-            if (!n) { state.message = state.lang.invalid; renderResult(state); return; }
-            const input = getCount(panel);
-            state.message = fillCount(input, n) ? state.lang.done : state.lang.fail;
-            renderResult(state);
-            if (input) setTimeout(() => {
-                if (input.isConnected && Number(input.value.replace(/,/g,'')) !== n) {
-                    state.message = state.lang.fail; renderResult(state);
+            const n = now && estimate(readTarget(target.value), now.expected);
+            if (n) {
+                const input = getCount(panel);
+                if (input && Number(input.value.replace(/,/g,'')) === n) {
+                    state.applied = n;
+                } else {
+                    state.pending = true;
+                    if (fillCount(input, n)) {
+                        state.applied = n;
+                        setTimeout(() => {
+                            if (state.serial !== serial) return;
+                            state.pending = false;
+                            const current = getCount(panel);
+                            if (current && Number(current.value.replace(/,/g,'')) === n) {
+                                state.applied = n;
+                            } else {
+                                state.failed = true;
+                                state.applied = null;
+                            }
+                            renderResult(state);
+                        }, 120);
+                    } else {
+                        state.pending = false;
+                        state.failed = true;
+                    }
                 }
-            }, 100);
+            }
+            renderResult(state);
+        }
+        target.addEventListener('input', apply);
+        select.addEventListener('change', apply);
+        for (const name of ['keydown','keyup']) box.addEventListener(name, e => {
+            if (e.key === 'Enter') { e.preventDefault(); target.blur(); }
+            e.stopPropagation();
         });
         return state;
+    }
+    function readTarget(value) {
+        const raw = String(value).trim();
+        if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(raw)) return NaN;
+        return Number(raw.replace(/,/g,''));
     }
     function renderResult(s) {
         const tr = s.lang;
         const x = s.items.find(x => x.id === s.select.value);
-        const n = x && estimate(Number(s.target.value), x.expected);
-        s.button.disabled = !n;
-        s.button.style.opacity = n ? '1' : '.5';
-        s.detail.textContent = x ? tr.per + ' ' + Number(x.expected.toPrecision(6)) +
-            (n ? ' · ≈ ' + n.toLocaleString() + ' ' + tr.actions : '') : '';
-        s.detail.title = x ? x.parts.map(p => p.amount + ' × ' + Number((p.p * 100).toPrecision(7)) + '%').join(' + ') : '';
-        s.hint.textContent = s.message || tr.hint;
+        const n = x && estimate(readTarget(s.target.value), x.expected);
+        const formula = x ? x.parts.map(p => p.amount + ' × ' + Number((p.p * 100).toPrecision(7)) + '%').join(' + ') : '';
+        s.detail.textContent = n ? '≈ ' + n.toLocaleString() + ' ' + tr.actions : '—';
+        s.detail.title = (x ? tr.per + ' ' + Number(x.expected.toPrecision(6)) + ' (' + formula + ')\n' : '')
+            + (n ? n.toLocaleString() + ' ' + tr.actions + '\n' : '') + (s.failed ? tr.failTip + '\n' : '') + tr.hint;
+        s.detail.style.color = s.failed ? '#f0a5a5' : '#e9c477';
+        if (s.failed) s.detail.textContent += ' !';
+        s.box.title = tr.hint;
     }
     function update(panel) {
         const count = getCount(panel);
@@ -222,11 +253,13 @@
         const lang = valueOf(panel, ['产出']) ? zh : en;
         const sig = JSON.stringify([nativeTitle, lang === zh, items]);
         if (s.sig !== sig) {
-            const previous = s.action === nativeTitle ? s.select.value : '';
-            if (s.action !== nativeTitle) { s.target.value = ''; s.message = ''; }
+            const previous = s.action === nativeTitle ? s.select.value : preferredItems.get(nativeTitle);
+            if (s.action !== nativeTitle) {
+                s.target.value = ''; s.failed = false; s.applied = null; s.pending = false; ++s.serial;
+            }
             s.action = nativeTitle; s.sig = sig; s.items = items; s.lang = lang;
-            s.title.textContent = lang.title; s.button.textContent = lang.fill;
-            s.target.placeholder = lang.amount; s.target.setAttribute('aria-label', lang.amount);
+            s.title.textContent = lang.title;
+            s.target.placeholder = lang.amount; s.target.setAttribute('aria-label', lang.amountLabel);
             s.select.setAttribute('aria-label', lang.title);
             s.select.replaceChildren(...items.map(it => {
                 const opt = el('option', it.name); opt.value = it.id; return opt;
@@ -234,6 +267,12 @@
             // Default to the previous choice, or the first visible output.
             if (items.some(it => it.id === previous)) s.select.value = previous;
             renderResult(s);
+        }
+        // Native count remains authoritative. If the user changes it with the
+        // original field or quick-count buttons, clear the stale target rather
+        // than writing over their choice. Polling itself never fills a count.
+        if (!s.pending && s.applied !== null && Number(count.value.replace(/,/g,'')) !== s.applied) {
+            s.applied = null; s.target.value = ''; s.failed = false; renderResult(s);
         }
         if (s.box.parentElement !== row.parentElement || s.box.previousElementSibling !== row) {
             row.insertAdjacentElement('afterend', s.box);
