@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [银河奶牛] 挂机流水
 // @namespace    mwi-idle-ledger
-// @version      0.1.5
+// @version      0.1.6
 // @homepageURL  https://github.com/Sophophobia/MWIActionProfit
 // @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-idle-ledger.user.js
 // @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIActionProfit/main/mwi-idle-ledger.user.js
@@ -27,7 +27,7 @@
   const itemKey = i => `${i.itemHrid}::${num(i.enhancementLevel) || 0}`;
   const splitKey = k => k.split('::');
   const tax = h => h === '/items/bag_of_10_cowbells' ? .18 : .04;
-  const relevant = new Set(['init_client_data', 'init_character_data', 'action_completed', 'actions_updated', 'battle_updated', 'items_updated', 'loot_opened', 'market_listings_updated', 'action_type_consumable_slots_updated', 'action_type_drink_slots_updated', 'drink_slots_updated', 'consumable_buffs_updated']);
+  const relevant = new Set(['init_client_data', 'init_character_data', 'action_completed', 'actions_updated', 'battle_updated', 'labyrinth_updated', 'skills_updated', 'items_updated', 'loot_opened', 'market_listings_updated', 'action_type_consumable_slots_updated', 'action_type_drink_slots_updated', 'drink_slots_updated', 'consumable_buffs_updated']);
   let clientData = null, rawClient = null, market = null, marketAt = 0;
   let current = null, activeSocket = null, status = '等待角色数据，请在安装后刷新游戏。';
   let dbPromise, panel, kind = 'actions', range = 'all', renderVersion = 0;
@@ -40,6 +40,7 @@
   let gameI18n=null, zhNames={}, translationLoading=false, translationChecked=false;
   const isChinese=value=>typeof value==='string'&&/[一-龥]/.test(value);
   const knownNames={
+    'Milking':'挤奶','Foraging':'采摘','Woodcutting':'伐木','Cheesesmithing':'奶酪锻造','Crafting':'制作','Tailoring':'缝纫','Cooking':'烹饪','Brewing':'冲泡','Alchemy':'炼金','Enhancing':'强化','Stamina':'耐力','Intelligence':'智力','Attack':'攻击','Defense':'防御','Melee':'近战','Ranged':'远程','Magic':'魔法','Explore':'探索迷宫',
     'Ice Sorcerer':'冰霜巫师','Cow':'奶牛','Crimson Cow':'绛红奶牛','Holy Cheese':'神圣奶酪',
     'items_updated':'库存变化','market_listings_updated':'市场订单更新','action_completed':'行动完成',
     'loot_opened':'开箱','battle_updated':'战斗','drink_consumption':'饮品消耗',
@@ -57,6 +58,8 @@
       this.queue = new Map((msg.characterActions || []).filter(a => a?.id != null && !a.isDone).map(a=>[String(a.id),a]));
       this.run = null;
       this.recentRuns = new Map();
+      this.labyrinth = labyrinthSnapshot(msg.labyrinth);
+      this.xp = new Map((msg.characterSkills||[]).filter(x=>x?.skillHrid&&num(x.experience)!=null).map(x=>[x.skillHrid,num(x.experience)]));
       this.drinkSlots = msg.actionTypeDrinkSlotsMap || {};
       this.drinkSlotsAt = Date.now();
       this.drinkPending = [];
@@ -81,9 +84,9 @@
         if (i.itemLocationHrid && i.itemLocationHrid !== INV) continue;
         const key = itemKey(i), after = num(i.count), before = this.inventory.get(key) || 0;
         this.inventory.set(key, after);
-        if (after !== before) out.set(key, (out.get(key) || 0) + after - before);
+        if (after !== before) {const first=out.get(key)?.before??before;out.set(key,{key,q:after-first,before:first,after});}
       }
-      return [...out].filter(([, q]) => q !== 0).map(([key, q]) => ({ key, q }));
+      return [...out.values()].filter(c=>c.q!==0);
     }
     fills(listings) {
       if (!Array.isArray(listings)) return [];
@@ -178,7 +181,7 @@
       const map={};
       for(const url of sources)try {
         const r=await fetch(url);if(!r.ok)continue;
-        const src=await r.text(),re=/"(\/(?:items|actions|monsters|combat_monsters|action_types)\/[a-z0-9_\/]+)"\s*:\s*"((?:[^"\\]|\\.){1,180}?)"/g;let m;
+        const src=await r.text(),re=/"(\/(?:items|actions|monsters|combat_monsters|action_types|skills)\/[a-z0-9_\/]+)"\s*:\s*"((?:[^"\\]|\\.){1,180}?)"/g;let m;
         while((m=re.exec(src))) {
           let v;try{v=JSON.parse('"'+m[2]+'"');}catch{continue;}
           if(isChinese(v)&&(!map[m[1]]||v.length<map[m[1]].length))map[m[1]]=v;
@@ -217,6 +220,7 @@
     let keys=[];
     if(id.startsWith('/items/'))keys=[['itemNames',id]];
     else if(id.startsWith('/monsters/')||id.startsWith('/combat_monsters/'))keys=[['monsterNames',id]];
+    else if(id.startsWith('/skills/'))keys=[['skillNames',id]];
     else if(id.startsWith('/actions/'))keys=[['actionNames',id],['monsterNames','/monsters/'+tail],['monsterNames','/combat_monsters/'+tail],['itemNames','/items/'+tail]];
     for(const [ns,key] of keys) {
       if(gameI18n)for(const lng of [undefined,'zh','zh-CN']) {
@@ -228,7 +232,7 @@
   }
   function getName(h) {
     const [id, enhancement] = splitKey(h);
-    const original=clientData?.itemDetailMap?.[id]?.name||clientData?.actionDetailMap?.[id]?.name;
+    const original=clientData?.itemDetailMap?.[id]?.name||clientData?.actionDetailMap?.[id]?.name||clientData?.combatMonsterDetailMap?.[id]?.name||clientData?.skillDetailMap?.[id]?.name;
     const tail=id.split('/').pop()?.replace(/_/g,' ');
     const normalized=tail?.split(' ').map(w=>w.charAt(0).toUpperCase()+w.slice(1)).join(' ');
     const name=translationFor(id)||nameCache.get(id)||knownNames[original]||knownNames[id]||knownNames[normalized]||original||tail;
@@ -442,8 +446,69 @@
     }
     matchDrinks(state,time);
   }
+  const LAB_ACTION='/actions/labyrinth/explore';
+  function isLabAction(h){return typeof h==='string'&&h.startsWith('/actions/labyrinth/');}
+  function labyrinthSnapshot(lab) {
+    if(!lab||!Array.isArray(lab.roomData))return null;
+    return {floor:num(lab.currentFloor),active:lab.roomData.some(row=>Array.isArray(row)&&row.some(Boolean)),
+      rooms:lab.roomData.map(row=>Array.isArray(row)?row.map(r=>r?{
+        roomType:r.roomType||null,skillHrid:r.skillHrid||null,monsterHrid:r.monsterHrid||null,
+        recommendedLevel:num(r.recommendedLevel),entryCount:num(r.entryCount),failCount:num(r.failCount),isCleared:typeof r.isCleared==='boolean'?r.isCleared:null
+      }:null):[])};
+  }
+  function labEvents(before,after) {
+    if(!after)return [];
+    const out=[];
+    if(!before) {
+      if(after.active&&after.floor!=null)out.push({kind:'observed',floor:after.floor});
+      return out;
+    }
+    if(before.active&&!after.active){out.push({kind:'exit',floor:before.floor});return out;}
+    if(!after.active)return out;
+    if(!before.active||(before.floor!=null&&after.floor!=null&&before.floor!==after.floor)){
+      if(after.floor!=null)out.push({kind:'floor',floor:after.floor});
+      return out;
+    }
+    for(let y=0;y<after.rooms.length;y++)for(let x=0;x<after.rooms[y].length;x++){
+      const next=after.rooms[y][x],old=before.rooms[y]?.[x];if(!next||!old)continue;
+      const meta={floor:after.floor??before.floor,x,y,roomType:next.roomType||old.roomType,
+        skillHrid:next.skillHrid||old.skillHrid,monsterHrid:next.monsterHrid||old.monsterHrid,
+        level:next.recommendedLevel??old.recommendedLevel};
+      const entered=old.entryCount!=null&&next.entryCount!=null?Math.max(0,next.entryCount-old.entryCount):0;
+      const failed=old.failCount!=null&&next.failCount!=null?Math.max(0,next.failCount-old.failCount):0;
+      const cleared=old.isCleared===false&&next.isCleared===true;
+      if(entered||failed||cleared)out.push({kind:'room',...meta,entered,failed,cleared,
+        confirmedEntry:(old.entryCount??0)>0||(next.entryCount??0)>0});
+    }
+    return out;
+  }
+  function trackLabyrinth(state,lab,time) {
+    const after=labyrinthSnapshot(lab);if(!after)return;
+    const previous=state.labyrinth,events=labEvents(previous,after);
+    if(previous?.active&&after.active&&previous.floor===after.floor) {
+      for(let y=0;y<after.rooms.length;y++)for(let x=0;x<after.rooms[y].length;x++){
+        const next=after.rooms[y][x],old=previous.rooms[y]?.[x];
+        if(next&&old)for(const k of Object.keys(next))if(next[k]==null)next[k]=old[k];
+      }
+    }
+    state.labyrinth=after;
+    const run=isLabAction(state.run?.action)?state.run:null;
+    for(const event of events)persist({character:state.character,time,type:'labyrinth_event',
+      action:run?.action||LAB_ACTION,runId:run?.runId||null,event});
+  }
+  function xpDelta(state,skills){
+    const result=[];
+    if(!Array.isArray(skills))return result;
+    for(const x of skills){
+      const key=x?.skillHrid,after=num(x?.experience);
+      if(!key||after==null)continue;
+      const before=state.xp.get(key);state.xp.set(key,after);
+      if(before!=null&&after>before)result.push({key,q:after-before});
+    }
+    return result;
+  }
   function ingest(msg, socket) {
-    if (!msg || (!relevant.has(msg.type) && !Array.isArray(msg.endCharacterItems))) return;
+    if (!msg || (!relevant.has(msg.type) && !Array.isArray(msg.endCharacterItems) && !Array.isArray(msg.endCharacterSkills))) return;
     if (msg.type === 'init_client_data') { setData(msg); return; }
     if (msg.type === 'init_character_data') {
       const state = new LedgerState(msg);
@@ -456,14 +521,23 @@
     }
     if (!current || socket !== activeSocket) return;
     const base = { character: current.character, time: Date.now() };
+    const xp=xpDelta(current,msg.endCharacterSkills);
+    if(msg.type==='labyrinth_updated'&&msg.labyrinth)trackLabyrinth(current,msg.labyrinth,base.time);
     if (msg.type==='actions_updated') { updateQueue(current,msg.endCharacterActions,base.time); }
     const changes = current.changes(msg.endCharacterItems);
     if(msg.actionTypeDrinkSlotsMap)updateDrinkSlots(current,msg.actionTypeDrinkSlotsMap,base.time);
-    if (msg.type === 'market_listings_updated') for (const fill of current.fills(msg.endMarketListings)) persist({ ...base, type: 'trade', ...fill });
-    if (msg.type === 'action_completed' || (changes.length && (msg.type === 'battle_updated' || msg.type === 'loot_opened'))) {
+    const orderDetails=[];
+    if(msg.type==='market_listings_updated'){
+      for(const o of msg.endMarketListings||[]){
+        const prev=current.orders.get(String(o.id)),next={...prev,...o};
+        if(next.itemHrid)orderDetails.push({key:itemKey(next),sell:next.isSell,quantity:num(next.quantity),filled:num(next.filledQuantity),previousFilled:num(prev?.filledQuantity),price:num(next.price),isNew:!prev,unclaimed:num(next.unclaimedCoinCount),previousUnclaimed:num(prev?.unclaimedCoinCount)});
+      }
+      for(const fill of current.fills(msg.endMarketListings))persist({...base,type:'trade',...fill});
+    }
+    if (msg.type === 'action_completed' || ((changes.length||xp.length) && (msg.type === 'battle_updated' || msg.type === 'loot_opened' || msg.type==='labyrinth_updated'||msg.type==='labyrinth_room_progress'))) {
       const completed=msg.endCharacterAction;
       const run=msg.type==='action_completed' ? runForCompletion(current,completed,base.time)
-        : msg.type==='battle_updated' && /\/actions\/(combat|labyrinth)\//.test(current.run?.action||'') ? current.run : null;
+        : ['battle_updated','labyrinth_updated','labyrinth_room_progress'].includes(msg.type) && /\/actions\/(combat|labyrinth)\//.test(current.run?.action||'') ? current.run : null;
       const action=completed?.actionHrid || msg.actionHrid || run?.action || (msg.type==='battle_updated'?'战斗':msg.type==='loot_opened'?'开箱':'未识别行动');
       // 行动完成事件里的饮品扣减已经包含在库存增量中，不再额外记一笔。
       if(run) {
@@ -472,17 +546,18 @@
           current.drinkSignals=current.drinkSignals.filter(x=>!(x.key===c.key&&x.runId===run.runId));
         }
       }
-      if(changes.length)persist({ ...base, type:'action', action, actionId:completed?.id ?? run?.actionId ?? null, runId:run?.runId ?? null, changes });
+      if(changes.length||xp.length)persist({ ...base, type:'action', action, actionId:completed?.id ?? run?.actionId ?? null, runId:run?.runId ?? null, changes, xp, source:msg.type });
       if (msg.type==='action_completed' && completed?.isDone===true && completed.id!=null) {
         const id=String(completed.id);
         current.queue.delete(id);
         if (current.run?.actionId===id) { endRun(current,base.time,'行动完成'); syncQueue(current,base.time); }
       }
     } else {
+      if(xp.length)persist({...base,type:'action',action:'未归属经验',runId:null,changes:[],xp});
       // 金币钱包变化与市场成交是两个视角：不与成交额相加，避免重复统计挂单、领取、退款。
       trackSeparateDrinks(current,msg,changes,base.time);
       const coin = changes.find(c => c.key === COIN + '::0');
-      if (coin) persist({ ...base, type: 'wallet', delta: coin.q, source: msg.type });
+      if (coin) persist({ ...base, type:'wallet',delta:coin.q,before:coin.before,after:coin.after,source:msg.type,changes:changes.filter(c=>c.key!==COIN+'::0'),orderDetails });
     }
   }
 
@@ -527,7 +602,7 @@
   }
   function buildTimeline(rows, liveRunId, until) {
     const groups=[], byRun=new Map(); let lastLegacy=null;
-    const newGroup=(r,key)=>({key,action:r.action,start:r.time,end:r.time,hasStart:false,hasEnd:false,live:false,count:0,items:new Map()});
+    const newGroup=(r,key)=>({key,action:r.action,start:r.time,end:r.time,hasStart:false,hasEnd:false,live:false,count:0,items:new Map(),xp:new Map(),labyrinth:[]});
     for (const r of rows.slice().sort((a,b)=>a.time-b.time || (a.id||0)-(b.id||0))) {
       if (r.type!=='action' && r.type!=='action_boundary') continue;
       let g;
@@ -550,6 +625,7 @@
         continue;
       }
       g.count++;
+      for(const x of r.xp||[])g.xp.set(x.key,(g.xp.get(x.key)||0)+x.q);
       for (const c of r.changes||[]) {
         const v=g.items.get(c.key)||{gain:0,used:0};
         if(c.q>0)v.gain+=c.q;else {v.used-=c.q;if(c.drink)v.drink=(v.drink||0)-c.q;}
@@ -557,6 +633,15 @@
       }
     }
     for(const g of groups) if(g.key===liveRunId&&!g.hasEnd){g.live=true;g.end=Math.max(g.end,until);}
+    for(const r of rows.filter(r=>r.type==='labyrinth_event')){
+      let g=r.runId?byRun.get(r.runId):null;
+      if(!g){
+        const eligible=groups.filter(g=>isLabAction(g.action)&&r.time>=g.start-5000&&r.time<=g.end+5000);
+        if(eligible.length===1)g=eligible[0];
+      }
+      if(!g){g=newGroup(r,'lab:'+r.time+':'+groups.length);groups.push(g);}
+      g.labyrinth.push({...r.event,time:r.time});g.start=Math.min(g.start,r.time);g.end=Math.max(g.end,r.time);
+    }
     // 合并因刷新/更新插件而切开的连续相同行动。不同活动或明显的间隔必须保留；
     // 炼金和强化的通用行动标识可能对应不同物品，不按名字合并。
     const merged=[];
@@ -565,7 +650,7 @@
       if(prev&&prev.action===g.action&&g.start-prev.end<=2*60000&&
         !/\/actions\/(alchemy|enhancing)\//.test(g.action)) {
         prev.end=Math.max(prev.end,g.end);
-        prev.hasEnd=g.hasEnd;prev.live=prev.live||g.live;prev.count+=g.count;
+        prev.hasEnd=g.hasEnd;prev.live=prev.live||g.live;prev.count+=g.count;prev.labyrinth.push(...g.labyrinth);for(const [k,q] of g.xp)prev.xp.set(k,(prev.xp.get(k)||0)+q);
         for(const [key,v] of g.items) {
           const total=prev.items.get(key)||{gain:0,used:0};
           total.gain+=v.gain;total.used+=v.used;total.drink=(total.drink||0)+(v.drink||0);
@@ -573,7 +658,7 @@
         }
       }else merged.push(g);
     }
-    return merged.filter(g=>[...g.items.values()].some(v=>v.gain>0||v.used>0)).reverse();
+    return merged.filter(g=>g.labyrinth.length||g.xp.size||[...g.items.values()].some(v=>v.gain>0||v.used>0)).reverse();
   }
   function valuation(items) {
     let gain = 0, used = 0, missing = 0;
@@ -595,9 +680,14 @@
     return [now - Number(range) * HOUR, now];
   }
   const table = (heads, rows) => `<table><thead><tr>${heads.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  let itemSort={key:'total',dir:-1};
   function itemTable(items) {
-    const rows = [...items].map(([k,v]) => { const p = valuation(new Map([[k,v]])); return { k,v,p }; }).sort((a,b)=>b.p.gain+b.p.used-a.p.gain-a.p.used);
-    return table(['物品','获得','消耗','产值估算','消耗估算'], rows.map(({k,v,p})=>[esc(getName(k)),`<span class="positive">${exactNum(v.gain)}</span>`,`<span class="negative">${exactNum(v.used)}</span>`,v.gain && quote(k,true)==null?'缺价':fmt(p.gain),v.used && quote(k,false)==null?'缺价':fmt(p.used)]));
+    const rows = [...items].map(([k,v]) => { const p = valuation(new Map([[k,v]])); return { k,v,p }; });
+    const columns=[['name','物品'],['gain','获得'],['used','消耗'],['value','产值估算'],['cost','消耗估算']];
+    const value=r=>({name:getName(r.k),gain:r.v.gain,used:r.v.used,value:r.v.gain&&quote(r.k,true)==null?null:r.p.gain,cost:r.v.used&&quote(r.k,false)==null?null:r.p.used,total:r.p.gain+r.p.used})[itemSort.key];
+    rows.sort((a,b)=>{const x=value(a),y=value(b);return x==null?(y==null?0:1):y==null?-1:itemSort.dir*(typeof x==='string'?x.localeCompare(y,'zh-CN'):x-y)||getName(a.k).localeCompare(getName(b.k),'zh-CN');});
+    let headerIndex=0;
+    return table(columns.map(c=>c[1]), rows.map(({k,v,p})=>[esc(getName(k)),`<span class="positive">${exactNum(v.gain)}</span>`,`<span class="negative">${exactNum(v.used)}</span>`,v.gain && quote(k,true)==null?'缺价':fmt(p.gain),v.used && quote(k,false)==null?'缺价':fmt(p.used)])).replace(/<th>[^<]*<\/th>/g,(_,i)=>{const col=columns[headerIndex++];return '<th aria-sort="'+(itemSort.key===col[0]?(itemSort.dir===1?'ascending':'descending'):'none')+'"><button class="ledger-sort" data-sort="'+col[0]+'">'+col[1]+' '+(itemSort.key===col[0]?(itemSort.dir===1?'▲':'▼'):'↕')+'</button></th>';});
   }
   const metric = (label,value,cls='')=>`<div class="metric"><small>${label}</small><strong class="${cls}">${value}</strong></div>`;
   const shortTime=t=>new Date(t).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
@@ -615,6 +705,22 @@
       .sort((a,b)=>(b.price||0)*b.quantity-(a.price||0)*a.quantity);
     return rows.length?rows.map(r=>'<div class="ledger-item"><span>'+esc(getName(r.key))+(r.drink?' <small>饮品 ×'+exactNum(r.drink)+'</small>':'')+'</span><b class="'+(gain?'positive':'negative')+'">'+(gain?'+':'−')+exactNum(r.quantity)+'</b><small>'+(r.price==null?'缺价':'≈ '+fmt(r.quantity*r.price))+'</small></div>').join(''):'<div class="ledger-note">无记录</div>';
   }
+  const xpTotal=g=>[...g.xp.values()].reduce((a,b)=>a+b,0);
+  function extraDetails(g) {
+    let html='';
+    if(g.xp.size)html+='<div class="session-extra"><h4>获得经验</h4>'+table(['技能','经验'],[...g.xp].map(([k,q])=>[esc(getName(k)),'<span class="positive">+'+exactNum(q)+'</span>']))+'</div>';
+    if(!g.labyrinth.length)return html+(isLabAction(g.action)?'<div class="session-extra ledger-note">未记录房间进度（旧记录无法补录）。</div>':'');
+    const types={combat:'战斗',skilling:'生活技能',treasure:'宝藏',start:'起点',descend:'下层入口'};
+    html+='<div class="session-extra"><h4>迷宫探索明细</h4>'+table(['时间','楼层 / 房间','内容','结果'],g.labyrinth.slice().sort((a,b)=>a.time-b.time).map(e=>{
+      const floor=e.floor==null?'未知层':'第 '+e.floor+' 层';
+      const room=e.kind==='room'?' · '+(e.y+1)+'行'+(e.x+1)+'列':'';
+      const type=e.roomType?.split('/').pop();
+      const content=e.kind==='room'?[(types[type]||type||'房间'),e.monsterHrid?getName(e.monsterHrid):e.skillHrid?getName(e.skillHrid):'',e.level!=null?'推荐 Lv.'+e.level:''].filter(Boolean).join(' · '):'迷宫';
+      const result=e.kind==='room'?[e.entered?'进入 ×'+e.entered:'',e.failed?'失败 ×'+e.failed:'',e.cleared?(e.confirmedEntry?'已清理':'标记清理（未观察到进入）'):''].filter(Boolean).join(' · '):e.kind==='floor'?'进入该层':e.kind==='exit'?'迷宫状态结束':'开始观察（此前进度未知）';
+      return [esc(shortTime(e.time)),esc(floor+room),esc(content),esc(result)];
+    }))+'</div>';
+    return html;
+  }
   function timelineCards(groups) {
     if(!groups.length)return '当前查看范围没有挂机流水。';
     return groups.map(g=>{
@@ -622,8 +728,19 @@
       const hint=g.live?(g.hasStart?'进行中':'进行中 · 起点估算'):g.hasStart&&g.hasEnd?'已结束':'按已记录消息估算';
       const name=esc(getName(g.action)), time=esc(timeRange(g.start,g.end)), duration=esc(elapsed(g.start,g.end));
       const key=esc(g.key), isOpen=expandedSessions.has(g.key);
-      return '<details class="ledger-session" data-session-key="'+key+'"'+(isOpen?' open':'')+'><summary class="session-header"><span class="session-main">'+actionIcon(g.action)+'<strong title="'+name+'">'+name+'</strong><span class="session-time" title="'+time+' · '+duration+' · '+hint+'">'+time+' · '+duration+' · '+hint+'</span></span><span class="session-totals"><span><small>收获</small> <b class="positive">'+fmt(v.gain)+'</b></span><span><small>支出</small> <b class="negative">'+fmt(v.used)+'</b></span><span><small title="'+(v.missing?'部分物品缺价，合计不完整':'按市场快照估算')+'">净值'+(v.missing?'*':'')+'</small> <b class="'+(v.gain-v.used>=0?'positive':'negative')+'">'+signed(v.gain-v.used)+'</b></span></span></summary><div class="session-cols"><div><h4 class="positive">收获</h4>'+sideList(g.items,true)+'</div><div><h4 class="negative">消耗 / 支出</h4>'+sideList(g.items,false)+'</div></div></details>';
+      return '<details class="ledger-session" data-session-key="'+key+'"'+(isOpen?' open':'')+'><summary class="session-header"><span class="session-main">'+actionIcon(g.action)+'<strong title="'+name+'">'+name+'</strong><span class="session-time" title="'+time+' · '+duration+' · '+hint+'">'+time+' · '+duration+' · '+hint+'</span></span><span class="session-totals"><span><small>经验</small> <b title="'+esc(exactNum(xpTotal(g)))+'" class="xp">'+(g.xp.size?fmt(xpTotal(g)):'—')+'</b></span><span><small>收获</small> <b class="positive">'+fmt(v.gain)+'</b></span><span><small>支出</small> <b class="negative">'+fmt(v.used)+'</b></span><span><small title="'+(v.missing?'部分物品缺价，合计不完整':'按市场快照估算')+'">净值'+(v.missing?'*':'')+'</small> <b class="'+(v.gain-v.used>=0?'positive':'negative')+'">'+signed(v.gain-v.used)+'</b></span></span></summary><div class="session-cols"><div><h4 class="positive">收获</h4>'+sideList(g.items,true)+'</div><div><h4 class="negative">消耗 / 支出</h4>'+sideList(g.items,false)+'</div></div>'+extraDetails(g)+'</details>';
     }).join('');
+  }
+  function walletDetail(r){
+    const parts=[];
+    for(const c of r.changes||[])if(c.key!==COIN+'::0')parts.push(esc(getName(c.key))+' '+esc(c.q>0?'+'+exactNum(c.q):'−'+exactNum(-c.q)));
+    for(const o of r.orderDetails||[]){
+      const side=o.sell===true?'卖单':o.sell===false?'买单':'订单';
+      const fill=o.filled!=null&&o.previousFilled!=null&&o.filled>o.previousFilled?' · 成交增加 '+exactNum(o.filled-o.previousFilled):'';
+      const claim=o.unclaimed!=null&&o.previousUnclaimed!=null&&o.unclaimed<o.previousUnclaimed?' · 待领取金币减少 '+exactNum(o.previousUnclaimed-o.unclaimed):'';
+      parts.push('同批'+(o.isNew?'新观察到的':'')+side+'：'+esc(getName(o.key))+(o.price!=null?' @ '+exactNum(o.price):'')+fill+claim);
+    }
+    return parts.join('；')||'未记录其他变化';
   }
   async function render() {
     if (!panel) return;
@@ -645,8 +762,8 @@
     } else if (kind === 'trades') {
       body.innerHTML = `<p class="ledger-note">成交额优先使用卖单待领取金币正增量，否则按订单单价估算；买单可能以更优价格成交。挂单未成交、领取和退款不重复算成交。</p>`+table(['收到时间','类型','物品','成交数量','订单单价','金额','依据'],s.trades.slice().reverse().map(r=>[esc(date(r.time)),r.sell?'<span class="positive">卖出</span>':'<span class="negative">买入</span>',esc(getName(r.key)),exactNum(r.quantity),exactNum(r.price),exactNum(r.amount),r.exact?'待领取金币增量':'估算']));
     } else {
-      const flows=rows.flatMap(r=>r.type==='wallet'?[{time:r.time,delta:r.delta,source:r.source}]:r.type==='action'?r.changes.filter(c=>c.key===COIN+'::0').map(c=>({time:r.time,delta:c.q,source:r.action})):[]).reverse();
-      body.innerHTML='<p class="ledger-note">记录金币钱包的实际净变化。可能包括市场预付款、领取、退款、商店及挂机金币；非明确来源不归类为花费或利润。</p>'+table(['时间','金币变化','来源'],flows.map(r=>[esc(date(r.time)),`<span class="${r.delta>0?'positive':'negative'}">${signed(r.delta)}</span>`,esc(getName(r.source))]));
+      const flows=rows.flatMap(r=>r.type==='wallet'?[r]:r.type==='action'?r.changes.filter(c=>c.key===COIN+'::0').map(c=>({...r,delta:c.q,before:c.before,after:c.after,source:r.action})):[]).reverse();
+      body.innerHTML='<p class="ledger-note">记录金币钱包的实际净变化。可能包括市场预付款、领取、退款、商店及挂机金币；同批变化是线索，不一定证明因果；旧记录没有保留余额及物品明细。</p>'+table(['时间','金币变化','变动后余额','来源','同批变化 / 线索'],flows.map(r=>[esc(date(r.time)),`<span title="${r.before!=null?esc(exactNum(r.before)+' → '+exactNum(r.after)):''}" class="${r.delta>0?'positive':'negative'}">${signed(r.delta)}</span>`,r.after!=null?exactNum(r.after):'—',esc(r.source==='items_updated'?'来源未确认':getName(r.source)),walletDetail(r)]));
     }
   }
   async function exportRows() {
@@ -659,11 +776,12 @@
   function open() {
     if (panel) { close(); return; }
     panel=document.createElement('div'); panel.id='mwi-idle-ledger-panel';
-    panel.innerHTML=`<div class="ledger-dialog" role="dialog" aria-label="挂机流水"><header><b>挂机流水</b><button data-act="refresh">刷新</button><button data-act="export">导出 JSON</button><button data-act="close">×</button></header><div class="ledger-toolbar"><select data-role="range"><option value="all">全部流水</option><option value="24">最近24小时</option><option value="1">最近1小时</option><option value="8">最近8小时</option><option value="168">最近7天</option><option value="720">最近30天</option></select></div><div class="ledger-meta"></div><nav><button data-kind="summary">总览</button><button data-kind="actions">挂机时间线</button><button data-kind="trades">市场交易</button><button data-kind="wallet">金币流水</button></nav><div class="ledger-body">加载中…</div><footer>安装并刷新后自动记录；切换查看范围不会影响记录。流水保存在本浏览器，不自动删除。茶水仅计入收到并可确认的实际扣减，旧记录不补算。</footer></div>`;
+    panel.innerHTML=`<div class="ledger-dialog" role="dialog" aria-label="挂机流水"><header><b>挂机流水</b><button data-act="refresh">刷新</button><button data-act="export">导出 JSON</button><button data-act="close">×</button></header><div class="ledger-toolbar"><select data-role="range"><option value="all">全部流水</option><option value="24">最近24小时</option><option value="1">最近1小时</option><option value="8">最近8小时</option><option value="168">最近7天</option><option value="720">最近30天</option></select></div><div class="ledger-meta"></div><nav><button data-kind="summary">总览</button><button data-kind="actions">挂机时间线</button><button data-kind="trades">市场交易</button><button data-kind="wallet">金币流水</button></nav><div class="ledger-body">加载中…</div><footer>安装并刷新后自动记录；切换查看范围不会影响记录。流水保存在本浏览器，不自动删除。经验、迷宫进度和茶水仅记录服务器可确认的数据；旧记录不补算。</footer></div>`;
     document.body.append(panel); panel.querySelector('[data-role=range]').value=range;
     function tabs(){panel.querySelectorAll('[data-kind]').forEach(b=>b.classList.toggle('selected', b.dataset.kind===kind));} tabs();
     panel.addEventListener('click',e=>{
       if(e.target===panel){close();return;} const b=e.target.closest('button'); if(!b)return;
+      if(b.dataset.sort){const key=b.dataset.sort;itemSort={key,dir:itemSort.key===key?-itemSort.dir:key==='name'?1:-1};render();return;}
       if(b.dataset.kind){kind=b.dataset.kind;tabs();render();return;}
       if(b.dataset.act==='close'){close();return;}
       if(b.dataset.act==='refresh'){refreshMarket().finally(render);return;}
@@ -678,7 +796,7 @@
   }
   function mount() {
     if(!document.body || document.getElementById('mwi-idle-ledger-button'))return;
-    const style=document.createElement('style');style.textContent=`#mwi-idle-ledger-button{position:fixed;right:0;top:58%;z-index:9998;writing-mode:vertical-rl;padding:9px 4px;background:#232749;color:#8dddc6;border:1px solid #6ab3a3;border-right:0;border-radius:6px 0 0 6px;cursor:pointer;font:13px system-ui}#mwi-idle-ledger-panel{position:fixed;inset:0;z-index:100000;background:#0009;display:grid;place-items:center;color:#e7ebf6;font:13px system-ui}#mwi-idle-ledger-panel .ledger-dialog{width:min(870px,95vw);max-height:88vh;display:flex;flex-direction:column;border:1px solid #46516e;border-radius:10px;background:#1c213b;overflow:hidden;box-shadow:0 14px 50px #0009}#mwi-idle-ledger-panel header,#mwi-idle-ledger-panel nav,#mwi-idle-ledger-panel .ledger-toolbar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid #333b57;flex-wrap:wrap}#mwi-idle-ledger-panel header b{font-size:17px;flex:1}#mwi-idle-ledger-panel button,#mwi-idle-ledger-panel select,#mwi-idle-ledger-panel input{font:inherit;color:#dae2f5;background:#303959;border:1px solid #536181;border-radius:4px;padding:5px 9px}#mwi-idle-ledger-panel button{cursor:pointer}#mwi-idle-ledger-panel .selected{background:#477e72;color:#fff}#mwi-idle-ledger-panel .ledger-meta,#mwi-idle-ledger-panel footer{font-size:11px;color:#a5afc9;padding:7px 14px}#mwi-idle-ledger-panel .ledger-body{overflow:auto;padding:12px 14px;min-height:150px}#mwi-idle-ledger-panel .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}#mwi-idle-ledger-panel .metric{background:#262e49;padding:10px;border-radius:6px;display:grid;gap:6px}#mwi-idle-ledger-panel small,#mwi-idle-ledger-panel .ledger-note{color:#abb9d4}#mwi-idle-ledger-panel strong{font-size:20px}#mwi-idle-ledger-panel .positive{color:#8ee2b9}#mwi-idle-ledger-panel .negative{color:#f2a5a5}#mwi-idle-ledger-panel table{border-collapse:collapse;width:100%;font-size:12px}#mwi-idle-ledger-panel th,#mwi-idle-ledger-panel td{text-align:left;padding:7px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel th{color:#aebbd5;position:sticky;top:0;background:#242b44}#mwi-idle-ledger-panel summary{cursor:pointer;padding:12px 6px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel footer{border-top:1px solid #333b57}#mwi-idle-ledger-panel .ledger-session{border:1px solid #39445f;border-radius:6px;margin-bottom:5px;background:#202741}#mwi-idle-ledger-panel .session-header{display:grid;grid-template-columns:12px minmax(240px,1fr) 310px;align-items:center;column-gap:8px;padding:7px 10px;white-space:nowrap;list-style:none;border:0;overflow-x:auto;min-width:0;scrollbar-width:thin}#mwi-idle-ledger-panel .session-header::-webkit-details-marker{display:none}#mwi-idle-ledger-panel .session-header::before{content:'▸';color:#a5afc9;text-align:center}#mwi-idle-ledger-panel .ledger-session[open]>.session-header::before{content:'▾'}#mwi-idle-ledger-panel .ledger-session[open]>.session-header{border-bottom:1px solid #37425a}#mwi-idle-ledger-panel .session-main{display:grid;grid-template-columns:22px 94px minmax(0,1fr);align-items:center;gap:7px;min-width:0}#mwi-idle-ledger-panel .session-icon{display:block;width:22px;height:22px;flex:none}#mwi-idle-ledger-panel .session-icon-fallback{display:grid;place-items:center;color:#8da6c9;background:#303b58;border-radius:4px;font-size:14px}#mwi-idle-ledger-panel .session-main strong{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mwi-idle-ledger-panel .session-time{font-size:11px;color:#abb9d4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mwi-idle-ledger-panel .session-totals{display:grid;grid-template-columns:96px 96px 102px;gap:8px;align-items:center;justify-content:end;font-variant-numeric:tabular-nums}#mwi-idle-ledger-panel .session-totals>span{display:grid;grid-template-columns:31px minmax(0,1fr);align-items:baseline;gap:4px}#mwi-idle-ledger-panel .session-totals small{font-size:10px;text-align:left}#mwi-idle-ledger-panel .session-totals b{font-size:13px;text-align:right;white-space:nowrap}#mwi-idle-ledger-panel .session-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:4px 10px 10px}#mwi-idle-ledger-panel .session-cols h4{font-size:12px;margin:9px 0 6px}#mwi-idle-ledger-panel .ledger-item{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(40px,auto);gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid #313b53;font-size:12px}#mwi-idle-ledger-panel .ledger-item small{text-align:right}#mwi-idle-ledger-panel [hidden]{display:none!important}@media(max-width:600px){#mwi-idle-ledger-panel .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
+    const style=document.createElement('style');style.textContent=`#mwi-idle-ledger-button{position:fixed;right:0;top:58%;z-index:9998;writing-mode:vertical-rl;padding:9px 4px;background:#232749;color:#8dddc6;border:1px solid #6ab3a3;border-right:0;border-radius:6px 0 0 6px;cursor:pointer;font:13px system-ui}#mwi-idle-ledger-panel{position:fixed;inset:0;z-index:100000;background:#0009;display:grid;place-items:center;color:#e7ebf6;font:13px system-ui}#mwi-idle-ledger-panel .ledger-dialog{width:min(990px,95vw);max-height:88vh;display:flex;flex-direction:column;border:1px solid #46516e;border-radius:10px;background:#1c213b;overflow:hidden;box-shadow:0 14px 50px #0009}#mwi-idle-ledger-panel header,#mwi-idle-ledger-panel nav,#mwi-idle-ledger-panel .ledger-toolbar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid #333b57;flex-wrap:wrap}#mwi-idle-ledger-panel header b{font-size:17px;flex:1}#mwi-idle-ledger-panel button,#mwi-idle-ledger-panel select,#mwi-idle-ledger-panel input{font:inherit;color:#dae2f5;background:#303959;border:1px solid #536181;border-radius:4px;padding:5px 9px}#mwi-idle-ledger-panel button{cursor:pointer}#mwi-idle-ledger-panel .selected{background:#477e72;color:#fff}#mwi-idle-ledger-panel .ledger-meta,#mwi-idle-ledger-panel footer{font-size:11px;color:#a5afc9;padding:7px 14px}#mwi-idle-ledger-panel .ledger-body{overflow:auto;padding:12px 14px;min-height:150px}#mwi-idle-ledger-panel .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}#mwi-idle-ledger-panel .metric{background:#262e49;padding:10px;border-radius:6px;display:grid;gap:6px}#mwi-idle-ledger-panel small,#mwi-idle-ledger-panel .ledger-note{color:#abb9d4}#mwi-idle-ledger-panel strong{font-size:20px}#mwi-idle-ledger-panel .positive{color:#8ee2b9}#mwi-idle-ledger-panel .negative{color:#f2a5a5}#mwi-idle-ledger-panel table{border-collapse:collapse;width:100%;font-size:12px}#mwi-idle-ledger-panel th,#mwi-idle-ledger-panel td{text-align:left;padding:7px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel th{color:#aebbd5;position:sticky;top:0;background:#242b44}#mwi-idle-ledger-panel summary{cursor:pointer;padding:12px 6px;border-bottom:1px solid #323b55}#mwi-idle-ledger-panel footer{border-top:1px solid #333b57}#mwi-idle-ledger-panel .ledger-session{border:1px solid #39445f;border-radius:6px;margin-bottom:5px;background:#202741}#mwi-idle-ledger-panel .session-header{display:grid;grid-template-columns:12px minmax(240px,1fr) 398px;align-items:center;column-gap:8px;padding:7px 10px;white-space:nowrap;list-style:none;border:0;overflow-x:auto;min-width:0;scrollbar-width:thin}#mwi-idle-ledger-panel .session-header::-webkit-details-marker{display:none}#mwi-idle-ledger-panel .session-header::before{content:'▸';color:#a5afc9;text-align:center}#mwi-idle-ledger-panel .ledger-session[open]>.session-header::before{content:'▾'}#mwi-idle-ledger-panel .ledger-session[open]>.session-header{border-bottom:1px solid #37425a}#mwi-idle-ledger-panel .session-main{display:grid;grid-template-columns:22px 94px minmax(0,1fr);align-items:center;gap:7px;min-width:0}#mwi-idle-ledger-panel .session-icon{display:block;width:22px;height:22px;flex:none}#mwi-idle-ledger-panel .session-icon-fallback{display:grid;place-items:center;color:#8da6c9;background:#303b58;border-radius:4px;font-size:14px}#mwi-idle-ledger-panel .session-main strong{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mwi-idle-ledger-panel .session-time{font-size:11px;color:#abb9d4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mwi-idle-ledger-panel .session-totals{display:grid;grid-template-columns:80px 96px 96px 102px;gap:8px;align-items:center;justify-content:end;font-variant-numeric:tabular-nums}#mwi-idle-ledger-panel .session-totals>span{display:grid;grid-template-columns:31px minmax(0,1fr);align-items:baseline;gap:4px}#mwi-idle-ledger-panel .session-totals small{font-size:10px;text-align:left}#mwi-idle-ledger-panel .session-totals b{font-size:13px;text-align:right;white-space:nowrap}#mwi-idle-ledger-panel .session-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:4px 10px 10px}#mwi-idle-ledger-panel .session-cols h4{font-size:12px;margin:9px 0 6px}#mwi-idle-ledger-panel .ledger-item{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(40px,auto);gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid #313b53;font-size:12px}#mwi-idle-ledger-panel .ledger-item small{text-align:right}#mwi-idle-ledger-panel .session-extra{padding:4px 10px 10px}#mwi-idle-ledger-panel .session-extra h4{margin:5px 0;font-size:12px;color:#c7d5ff}#mwi-idle-ledger-panel .xp{color:#b8b7ff}#mwi-idle-ledger-panel button.ledger-sort{border:0;background:none;padding:0;width:100%;text-align:left;color:inherit;font-size:12px}#mwi-idle-ledger-panel [hidden]{display:none!important}@media(max-width:600px){#mwi-idle-ledger-panel .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
     document.head?.append(style);const b=document.createElement('button');b.id='mwi-idle-ledger-button';b.textContent='挂机流水';b.onclick=open;document.body.append(b);
   }
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&panel)close();});
