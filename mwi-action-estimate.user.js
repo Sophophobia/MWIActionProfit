@@ -5,7 +5,7 @@
 // @homepageURL  https://github.com/Sophophobia/MWIMods
 // @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-action-estimate.user.js
 // @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-action-estimate.user.js
-// @version      0.2.16
+// @version      0.2.17
 // @description  在行动详情面板里显示做完后技能等级、产出总价和每小时入账；另有全部行动的每小时收益排行
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
@@ -66,7 +66,7 @@
             rankSortNet: '按利润（扣原料）',
             rankSortXp: '按经验',
             rankRefresh: '刷新',
-            rankCols: ['#', '产出', '技能', '产值/h（不扣原料）', '利润/h（扣原料）', '经验/h'],
+            rankCols: ['#', '行动', '技能', '产值/h（不扣原料）', '利润/h（扣原料）', '经验/h'],
             rankNoBid: '无买单',
             rankNoAsk: '无卖单',
             rankNoBidTip: '市场上现在没人挂收购单，做出来没法立刻卖掉，只能自己挂卖单等人买，所以按 0 算',
@@ -80,6 +80,10 @@
             rankNoLevel: '（还没拿到技能等级，"我能做的"暂时显示全部）',
             rankNote: '按你当前的装备、茶和房屋加成估算。卖价看上面的选项，原料按卖单价买，已扣 4% 税；没扣茶的消耗；冷门物品成交量可能很小。',
             rankEmpty: '没有符合条件的行动',
+            rankProfitMode: '收益排行', rankTargetMode: '目标产出排行', rankSearch: '搜索产物', rankChoose: '选择目标物品',
+            rankQuantity: '目标新增数量', rankRate: '按产量/小时', rankTargetCols: ['#','行动','技能','期望产量/次','产量/小时','所需次数','预计耗时','利润/h','经验/h'],
+            rankTargetNote: '基于当前可读取的装备、茶和房屋加成估算；只比较采集和生产行动的直接产出（含精华、稀有），不保证随机掉落。可执行仅按等级判断，未检查材料及其他解锁条件。',
+            rankTargetPick: '先选择目标物品，即可比较获取速度。', rankOpenAction: '查看行动详情（当前页面有对应行动时）', rankGoSkill: '已切换技能页，请选择对应行动。',
         },
         en: {
             waitData: 'Waiting for game data…',
@@ -111,7 +115,7 @@
             rankSortNet: 'By profit (minus inputs)',
             rankSortXp: 'By XP',
             rankRefresh: 'Refresh',
-            rankCols: ['#', 'Output', 'Skill', 'Value/h (gross)', 'Profit/h (net)', 'XP/h'],
+            rankCols: ['#', 'Action', 'Skill', 'Value/h (gross)', 'Profit/h (net)', 'XP/h'],
             rankNoBid: 'no buy orders',
             rankNoAsk: 'no sell orders',
             rankNoBidTip: 'Nobody has a buy order up right now, so you cannot sell instantly; counted as 0',
@@ -125,6 +129,10 @@
             rankNoLevel: ' (skill levels not loaded yet, "I can do" shows everything for now)',
             rankNote: 'Estimated with your current equipment, tea and house buffs. Sell price per the option above, inputs bought at ask, 4% tax deducted. Tea consumption not included. Niche items may have low trade volume.',
             rankEmpty: 'No actions match',
+            rankProfitMode: 'Profit ranking', rankTargetMode: 'Target output ranking', rankSearch: 'Search outputs', rankChoose: 'Choose target item',
+            rankQuantity: 'Amount to gain', rankRate: 'By output/hour', rankTargetCols: ['#','Action','Skill','Expected/action','Output/h','Actions needed','Time needed','Profit/h','XP/h'],
+            rankTargetNote: 'Estimates use available current equipment, tea and house buffs. Direct skilling outputs, essence and rare drops only; random drops are not guaranteed. Eligibility is based on skill level, not materials or other unlocks.',
+            rankTargetPick: 'Choose a target item to compare acquisition rates.', rankOpenAction: 'View action details when available on the current page', rankGoSkill: 'Skill page opened; select the action there.',
         },
     };
     function getLang() {
@@ -326,14 +334,19 @@
         return Object.values(cd.actionDetailMap).filter(a =>
             a.hrid?.endsWith('/' + id) && (!type || a.type === type));
     }
+    const rankActionIcons=new Map(), rankSprites=new Map();
     function harvestTiles(cd) {
-        if (getLang() !== 'zh' || !cd?.actionDetailMap) return;
+        if (!cd?.actionDetailMap) return;
         const type = activeSkillType();
         document.querySelectorAll('[class*="SkillAction_skillAction"]').forEach(tile => {
             const name = tile.querySelector('[class*="SkillAction_name"]')?.textContent?.trim();
             if (!name) return;
             const candidates = tileActions(tile, cd, type);
-            if (candidates.length === 1) learnName('a', candidates[0].hrid, name);
+            if (candidates.length === 1) {
+                const href=spriteHref(tile.querySelector('use'));
+                if(href)rankActionIcons.set(candidates[0].hrid,href);
+                if(getLang()==='zh')learnName('a', candidates[0].hrid, name);
+            }
         });
     }
 
@@ -609,6 +622,41 @@
         return out;
     }
 
+    // One raw-data calculation for the estimate panel, target ranking and target quantity script.
+    function expectedParts(act, respectConfig=false) {
+        const type=act.type, result=[];
+        const gathering=buffSum(type,'/buff_types/gathering'), gourmet=buffSum(type,'/buff_types/gourmet');
+        const essFind=buffSum(type,'/buff_types/essence_find'), rareFind=buffSum(type,'/buff_types/rare_find');
+        const add=(h,kind,amount,p)=>{
+            if(h&&Number.isFinite(amount)&&amount>0&&Number.isFinite(p)&&p>0)
+                result.push({h,kind,amount,p});
+        };
+        for(const o of act.outputItems||[])add(o.itemHrid,'main',o.count*(1+gourmet),1);
+        for(const d of act.dropTable||[])add(d.itemHrid,'main',(d.minCount+d.maxCount)/2*(1+gathering),d.dropRate);
+        if(!respectConfig||CONFIG.includeEssence)for(const d of act.essenceDropTable||[])add(d.itemHrid,'essence',(d.minCount+d.maxCount)/2,d.dropRate*(1+essFind));
+        if(!respectConfig||CONFIG.includeRare)for(const d of act.rareDropTable||[])add(d.itemHrid,'rare',(d.minCount+d.maxCount)/2,d.dropRate*(1+rareFind));
+        return result;
+    }
+    function expectedOutputs(act,respectConfig=false){
+        const result=Object.create(null);
+        for(const p of expectedParts(act,respectConfig))result[p.h]=(result[p.h]||0)+p.amount*p.p;
+        return result;
+    }
+    const panelYieldCache=new WeakMap();
+    // Optional read-only integration. The target script verifies the raw output against the visible panel
+    // before using it; when this script is absent it can still use displayed values.
+    window.__mwiActionEstimate.getPanelOutputModel = panel => {
+        const cd=getClientData(); if(!cd?.actionDetailMap||!panel?.isConnected)return null;
+        syncFromState();
+        const title=panel.querySelector('[class*="SkillActionDetail_name"]')?.textContent?.trim();
+        const old=panelYieldCache.get(panel),type=activeSkillType();
+        let hrid=old&&old.title===title&&old.type===type&&old.version===clientDataVersion?old.hrid:findActionHrid(panel,cd);
+        if(!hrid)return null;
+        panelYieldCache.set(panel,{title,type,version:clientDataVersion,hrid});
+        const act=cd.actionDetailMap[hrid];
+        return act?{hrid,parts:expectedParts(act)}:null;
+    };
+
     function compute(panel, count) {
         const cd = getClientData();
         if (!cd?.actionDetailMap) return { err: T().waitData };
@@ -636,18 +684,8 @@
         const xpPer = (act.experienceGain?.value || 0) * (1 + buffSum(type, '/buff_types/wisdom'));
 
         // 每次行动的期望产出与消耗
-        const outs = {}; // hrid -> 数量
-        const add = (h, n) => { if (n > 0) outs[h] = (outs[h] || 0) + n; };
-        const gathering = buffSum(type, '/buff_types/gathering');
-        const gourmet = buffSum(type, '/buff_types/gourmet');
-        const essFind = buffSum(type, '/buff_types/essence_find');
-        const rareFind = buffSum(type, '/buff_types/rare_find');
+        const outs = expectedOutputs(act, true);
         const artisan = buffSum(type, '/buff_types/artisan');
-
-        (act.outputItems || []).forEach(o => add(o.itemHrid, o.count * (1 + gourmet)));
-        (act.dropTable || []).forEach(d => add(d.itemHrid, d.dropRate * (d.minCount + d.maxCount) / 2 * (1 + gathering)));
-        if (CONFIG.includeEssence) (act.essenceDropTable || []).forEach(d => add(d.itemHrid, d.dropRate * (1 + essFind) * (d.minCount + d.maxCount) / 2));
-        if (CONFIG.includeRare) (act.rareDropTable || []).forEach(d => add(d.itemHrid, d.dropRate * (1 + rareFind) * (d.minCount + d.maxCount) / 2));
 
         const ins = {};
         (act.inputItems || []).forEach(i => (ins[i.itemHrid] = (ins[i.itemHrid] || 0) + i.count * (1 - artisan)));
@@ -902,7 +940,7 @@
     const RANK_SKILLS = ['milking', 'foraging', 'woodcutting', 'cheesesmithing', 'crafting', 'tailoring', 'cooking', 'brewing'];
     const SKILL_ZH = { milking: '挤奶', foraging: '采摘', woodcutting: '伐木', cheesesmithing: '奶酪锻造', crafting: '制作', tailoring: '缝纫', cooking: '烹饪', brewing: '冲泡' };
     const RANK_PREF_KEY = 'mwi_action_estimate_rank_pref';
-    let rankPref = { scope: 'can', skill: '', cat: '', sort: 'value', sell: 'bid' };
+    let rankPref = { scope: 'can', skill: '', cat: '', sort: 'value', sell: 'bid', mode:'profit', target:'', quantity:'', targetSort:'rate' };
     try { rankPref = Object.assign(rankPref, JSON.parse(localStorage.getItem(RANK_PREF_KEY) || '{}')); } catch (e) { /* 忽略 */ }
     const saveRankPref = () => { try { localStorage.setItem(RANK_PREF_KEY, JSON.stringify(rankPref)); } catch (e) { /* 忽略 */ } };
 
@@ -948,17 +986,10 @@
             const eff = (lv != null ? Math.max(0, lv - req) * 0.01 : 0) + buffSum(type, '/buff_types/efficiency');
             const aph = 3600 / dur * (1 + eff);
 
-            const gathering = buffSum(type, '/buff_types/gathering');
-            const gourmet = buffSum(type, '/buff_types/gourmet');
-            const essFind = buffSum(type, '/buff_types/essence_find');
-            const rareFind = buffSum(type, '/buff_types/rare_find');
             const artisan = buffSum(type, '/buff_types/artisan');
-
-            let gross = 0, cost = 0;
-            (act.outputItems || []).forEach(o => (gross += o.count * (1 + gourmet) * price(o.itemHrid, sellSide)));
-            (act.dropTable || []).forEach(d => (gross += d.dropRate * (d.minCount + d.maxCount) / 2 * (1 + gathering) * price(d.itemHrid, sellSide)));
-            if (CONFIG.includeEssence) (act.essenceDropTable || []).forEach(d => (gross += d.dropRate * (1 + essFind) * (d.minCount + d.maxCount) / 2 * price(d.itemHrid, sellSide)));
-            if (CONFIG.includeRare) (act.rareDropTable || []).forEach(d => (gross += d.dropRate * (1 + rareFind) * (d.minCount + d.maxCount) / 2 * price(d.itemHrid, sellSide)));
+            const outputs=expectedOutputs(act);
+            const valued=expectedOutputs(act,true);
+            let gross=Object.entries(valued).reduce((sum,[h,q])=>sum+q*price(h,sellSide),0), cost=0;
             (act.inputItems || []).forEach(i => (cost += i.count * (1 - artisan) * price(i.itemHrid, CONFIG.buySide)));
             if (act.upgradeItemHrid) cost += price(act.upgradeItemHrid, CONFIG.buySide);
 
@@ -969,7 +1000,7 @@
                 name: trAction(act.hrid) || trItem(iconItem) || (getLang() === 'zh' ? (nameCache.a[act.hrid] || nameCache.i[iconItem]) : null) || act.name,
                 noBid: sellSide === 'bid' && mainOuts.every(o => !hasBid(o.itemHrid)),
                 noAsk: sellSide === 'ask' && mainOuts.every(o => !(market?.[o.itemHrid]?.['0']?.a > 0)),
-                icons: [...new Set(mainOuts.map(o => o.itemHrid).filter(Boolean))].map(h => h.replace('/items/', '')),
+                iconItem, outputs, aph,
                 skillKey: key,
                 cat: act.category || '',
                 skill: skillLabel(cd, type),
@@ -984,79 +1015,201 @@
         return rows;
     }
 
-    function itemSprite() {
-        for (const u of document.querySelectorAll('use')) {
-            const h = u.getAttribute('href') || u.getAttribute('xlink:href') || '';
-            if (h.includes('items_sprite')) return h.slice(0, h.lastIndexOf('#'));
+    function registerRankSprite(href){
+        if(!href)return;
+        let url;try{url=new URL(href,location.origin);}catch{return;}
+        if(url.origin!==location.origin)return;
+        const m=url.pathname.match(/\/(actions|items)_sprite(?:[.-][a-z0-9_-]+)?\.svg$/i);
+        if(!m)return;
+        const id=url.hash.slice(1);url.hash='';
+        const path=url.pathname+url.search;
+        let rec=rankSprites.get(path);
+        if(!rec){
+            rec={type:m[1],ids:new Set()};rankSprites.set(path,rec);
+            fetch(path).then(r=>r.ok?r.text():null).then(raw=>{
+                if(!raw)return;
+                const doc=new DOMParser().parseFromString(raw,'image/svg+xml');
+                doc.querySelectorAll('[id]').forEach(e=>rec.ids.add(e.id));
+                if(document.getElementById('mwi-rank-modal'))renderRank();
+            }).catch(()=>{});
         }
+        if(id)rec.ids.add(id);
+    }
+    let rankSpriteScan=false;
+    function prepareRankIcons(){
+        for(const u of document.querySelectorAll('use'))if(!u.closest('#mwi-rank-modal'))registerRankSprite(spriteHref(u));
+        try{for(const e of performance.getEntriesByType('resource'))registerRankSprite(e.name);}catch{}
+        if(!rankSpriteScan&&!Array.from(rankSprites.values()).some(x=>x.type==='actions')){
+            rankSpriteScan=true;
+            for(const script of document.scripts){
+                if(!script.src?.startsWith(location.origin+'/'))continue;
+                fetch(script.src).then(r=>r.ok?r.text():'').then(raw=>{
+                    for(const name of new Set(raw.match(/(?:\/static\/media\/)?actions_sprite(?:[.-][a-z0-9_-]+)?\.svg/gi)||[]))
+                        registerRankSprite(name.startsWith('/')?name:'/static/media/'+name);
+                }).catch(()=>{});
+            }
+        }
+    }
+    function rankIconHref(row,cd){
+        const learned=rankActionIcons.get(row.hrid);if(learned)return learned;
+        const act=cd.actionDetailMap[row.hrid],ids=[row.hrid.split('/').pop(),act?.iconHrid?.split('/').pop()].filter(Boolean);
+        for(const [path,rec] of rankSprites)if(rec.type==='actions')for(const id of ids)if(rec.ids.has(id))return path+'#'+id;
+        const out=row.iconItem?.split('/').pop();
+        for(const [path,rec] of rankSprites)if(rec.type==='items'&&rec.ids.has(out))return path+'#'+out;
         return '';
     }
-
-    function renderRank() {
-        const modal = document.getElementById('mwi-rank-modal');
-        if (!modal) return;
-        const t = T();
-        const body = modal.querySelector('.mwi-rank-body');
-        const meta = modal.querySelector('.mwi-rank-meta');
-        const cd = getClientData();
-        if (!cd?.actionDetailMap) { body.innerHTML = `<div style="padding:16px">${t.rankNoData}</div>`; return; }
-        if (!market) { body.innerHTML = `<div style="padding:16px">${t.rankNoMarket}</div>`; loadMarket(); return; }
-        harvestTiles(cd);
-
-        modal.querySelectorAll('[data-scope]').forEach(b => {
-            const on = b.dataset.scope === rankPref.scope;
-            b.style.background = on ? CONFIG.color : '#3a3f63';
-            b.style.color = on ? '#111' : '#ddd';
-        });
-        modal.querySelector('.mwi-rank-skill').value = rankPref.skill;
-        const catSel = modal.querySelector('.mwi-rank-cat');
-        const cats = rankPref.skill ? catsOfSkill(cd, rankPref.skill) : [];
-        if (cats.length > 1) {
-            if (rankPref.cat && !cats.includes(rankPref.cat)) rankPref.cat = '';
-            const html = `<option value="">${t.rankAllCats}</option>` + cats.map(c => `<option value="${esc(c)}">${esc(catLabel(cd, c))}</option>`).join('');
-            // 内容变了（换技能、换语言、中文名刚加载完）就重画
-            if (catSel.dataset.html !== html) {
-                catSel.innerHTML = html;
-                catSel.dataset.html = html;
-            }
-            catSel.value = rankPref.cat;
-            catSel.style.display = '';
-        } else {
-            catSel.style.display = 'none';
-            rankPref.cat = '';
+    const rankItemName=(cd,h)=>trItem(h)||(getLang()==='zh'?nameCache.i[h]:null)||cd.itemDetailMap?.[h]?.name||h.split('/').pop();
+    function rankTargetOptions(modal,rows,cd){
+        const search=modal.querySelector('.mwi-rank-search').value.trim().toLowerCase();
+        const select=modal.querySelector('.mwi-rank-target');
+        const entries=Array.from(new Set(rows.flatMap(r=>Object.keys(r.outputs)))).map(h=>[h,rankItemName(cd,h)])
+            .sort((a,b)=>a[1].localeCompare(b[1],getLang()==='zh'?'zh-CN':'en'));
+        const matches=entries.filter(([h,name])=>!search||name.toLowerCase().includes(search)||h.toLowerCase().includes(search));
+        if(search){
+            const exact=matches.filter(([h,name])=>name.toLowerCase()===search||h.toLowerCase()===search);
+            if(exact.length===1)rankPref.target=exact[0][0];
+            else if(matches.length===1)rankPref.target=matches[0][0];
         }
-        modal.querySelector('.mwi-rank-sort').value = rankPref.sort;
-        modal.querySelector('.mwi-rank-sell').value = rankPref.sell;
-
-        let rows = rankRows(cd, rankPref.sell);
-        const noLevel = rows.every(r => r.can == null);
-        if (rankPref.scope === 'can' && !noLevel) rows = rows.filter(r => r.can);
-        if (rankPref.skill) rows = rows.filter(r => r.skillKey === rankPref.skill);
-        if (rankPref.skill && rankPref.cat) rows = rows.filter(r => r.cat === rankPref.cat);
-        rows.sort((a, b) => b[rankPref.sort] - a[rankPref.sort]);
-
-        const timeStr = marketTime ? new Date(marketTime).toLocaleString() : '-';
-        meta.textContent = t.rankPriceTime(timeStr) + (rankPref.scope === 'can' && noLevel ? t.rankNoLevel : '');
-
-        if (!rows.length) { body.innerHTML = `<div style="padding:16px">${t.rankEmpty}</div>`; return; }
-        const sprite = itemSprite();
-        const th = t.rankCols.map((c, i) => `<th style="text-align:${i >= 3 ? 'right' : 'left'};padding:6px 8px;position:sticky;top:0;background:#1f2240;">${c}</th>`).join('');
-        const sortCol = { value: 3, net: 4, xp: 5 }[rankPref.sort];
-        const td = (v, i, extra = '') => `<td style="padding:4px 8px;text-align:${i >= 3 ? 'right' : 'left'};${i === sortCol ? `color:${CONFIG.color};font-weight:bold;` : ''}${extra}">${v}</td>`;
-        const trs = rows.map((r, idx) => {
-            // 多产出行动（如永恒神圣奶牛）展示全部主要产物，而非只显示第一个。
-            const icon = sprite ? r.icons.map(id => `<svg width="20" height="20" style="vertical-align:middle;margin-right:3px;"><use href="${esc(sprite)}#${esc(id)}"></use></svg>`).join('') : '';
-            const lvTxt = `Lv.${r.req}` + (r.lv != null ? ` <span style="color:#888">(${r.lv})</span>` : '');
-            return `<tr style="${r.can === false ? 'opacity:.45;' : ''}border-top:1px solid #2c3050;">`
-                + td(idx + 1, 0, 'color:#888;')
-                + td(icon + esc(r.name) + (r.noBid || r.noAsk ? ` <span style="color:#e06060;font-size:11px;" title="${esc(r.noBid ? t.rankNoBidTip : t.rankNoAskTip)}">${r.noBid ? t.rankNoBid : t.rankNoAsk}</span>` : ''), 1)
-                + td(`${esc(r.skill)} ${lvTxt}`, 2)
-                + td(fmt(r.value), 3)
-                + td(r.hasInputs ? fmt(r.net) : '<span style="color:#666">=</span>', 4)
-                + td(fmt(r.xp), 5)
-                + '</tr>';
+        if(rankPref.target&&!entries.some(([h])=>h===rankPref.target))rankPref.target='';
+        const list=matches.slice();
+        if(rankPref.target&&!list.some(([h])=>h===rankPref.target)){
+            const selected=entries.find(([h])=>h===rankPref.target);if(selected)list.unshift(selected);
+        }
+        const html='<option value="">'+esc(T().rankChoose)+'</option>'+list.map(([h,n])=>'<option value="'+esc(h)+'">'+esc(n)+'</option>').join('');
+        if(select.dataset.html!==html){select.innerHTML=html;select.dataset.html=html;}
+        select.value=rankPref.target;
+    }
+    function rankQty(raw){const text=String(raw).trim();if(!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(text))return null;const n=Number(text.replace(/,/g,''));return Number.isSafeInteger(n)&&n>0?n:null;}
+    function rankCount(q,per){const n=Math.ceil(q/per);return q&&per>0&&Number.isSafeInteger(n)&&n>0?n:null;}
+    function fmtYield(n){return Number.isFinite(n)&&n>0?n.toLocaleString(undefined,{maximumSignificantDigits:5}):'—';}
+    function renderRank() {
+        const modal=document.getElementById('mwi-rank-modal');if(!modal)return;
+        const t=T(),body=modal.querySelector('.mwi-rank-body'),meta=modal.querySelector('.mwi-rank-meta'),cd=getClientData();
+        if(!cd?.actionDetailMap){body.textContent=t.rankNoData;return;}
+        const targetMode=rankPref.mode==='target';
+        if(!market&&!targetMode){body.textContent=t.rankNoMarket;loadMarket();return;}
+        harvestTiles(cd);prepareRankIcons();
+        modal.querySelector('.mwi-rank-dialog').style.width=targetMode?'min(1080px,96vw)':'min(760px,94vw)';
+        modal.querySelector('.mwi-rank-title').textContent=targetMode?t.rankTargetMode:t.rankTitle;
+        modal.querySelector('.mwi-rank-note').textContent=targetMode?t.rankTargetNote:t.rankNote;
+        modal.querySelector('.mwi-rank-target-controls').style.display=targetMode?'flex':'none';
+        modal.querySelector('.mwi-rank-sort').style.display=targetMode?'none':'';
+        modal.querySelector('.mwi-rank-target-sort').style.display=targetMode?'':'none';
+        modal.querySelector('.mwi-rank-target-sort').value=rankPref.targetSort;
+        modal.querySelectorAll('[data-mode]').forEach(b=>{b.style.background=b.dataset.mode===rankPref.mode?CONFIG.color:'#3a3f63';b.style.color=b.dataset.mode===rankPref.mode?'#111':'#ddd';});
+        modal.querySelectorAll('[data-scope]').forEach(b=>{b.style.background=b.dataset.scope===rankPref.scope?CONFIG.color:'#3a3f63';b.style.color=b.dataset.scope===rankPref.scope?'#111':'#ddd';});
+        modal.querySelector('.mwi-rank-skill').value=rankPref.skill;
+        const catSel=modal.querySelector('.mwi-rank-cat'),cats=rankPref.skill?catsOfSkill(cd,rankPref.skill):[];
+        if(cats.length>1){
+            if(rankPref.cat&&!cats.includes(rankPref.cat))rankPref.cat='';
+            const html='<option value="">'+esc(t.rankAllCats)+'</option>'+cats.map(c=>'<option value="'+esc(c)+'">'+esc(catLabel(cd,c))+'</option>').join('');
+            if(catSel.dataset.html!==html){catSel.innerHTML=html;catSel.dataset.html=html;}
+            catSel.value=rankPref.cat;catSel.style.display='';
+        }else{catSel.style.display='none';rankPref.cat='';}
+        modal.querySelector('.mwi-rank-sort').value=rankPref.sort;
+        modal.querySelector('.mwi-rank-sell').value=rankPref.sell;
+        let rows=rankRows(cd,rankPref.sell);
+        if(targetMode)rankTargetOptions(modal,rows,cd);
+        const noLevel=rows.every(r=>r.can==null);
+        if(rankPref.scope==='can'&&!noLevel)rows=rows.filter(r=>r.can);
+        if(rankPref.skill)rows=rows.filter(r=>r.skillKey===rankPref.skill);
+        if(rankPref.skill&&rankPref.cat)rows=rows.filter(r=>r.cat===rankPref.cat);
+        const timeStr=marketTime?new Date(marketTime).toLocaleString():'-';
+        meta.textContent=t.rankPriceTime(timeStr)+(rankPref.scope==='can'&&noLevel?t.rankNoLevel:'');
+        if(targetMode&&!rankPref.target){body.textContent=t.rankTargetPick;return;}
+        const quantity=rankQty(rankPref.quantity);
+        if(targetMode){
+            rows=rows.filter(r=>r.outputs[rankPref.target]>0&&r.aph>0).map(r=>({...r,per:r.outputs[rankPref.target],rate:r.outputs[rankPref.target]*r.aph,count:rankCount(quantity,r.outputs[rankPref.target])}));
+            rows.sort((a,b)=>b[rankPref.targetSort]-a[rankPref.targetSort]||b.rate-a.rate);
+        }else rows.sort((a,b)=>b[rankPref.sort]-a[rankPref.sort]);
+        if(!rows.length){body.textContent=t.rankEmpty;return;}
+        const cols=targetMode?t.rankTargetCols:t.rankCols;
+        const th=cols.map((c,i)=>'<th style="text-align:'+(i>=3?'right':'left')+';white-space:nowrap;padding:6px 8px;position:sticky;top:0;background:#1f2240;">'+esc(c)+'</th>').join('');
+        const sortCol=targetMode?{rate:4,net:7,xp:8}[rankPref.targetSort]:{value:3,net:4,xp:5}[rankPref.sort];
+        const td=(v,i,extra='')=>'<td style="padding:4px 8px;text-align:'+(i>=3?'right':'left')+';white-space:nowrap;'+(i===sortCol?'color:'+CONFIG.color+';font-weight:bold;':'')+extra+'">'+v+'</td>';
+        const trs=rows.map((r,idx)=>{
+            const href=rankIconHref(r,cd);
+            const icon=href?'<svg width="20" height="20" style="vertical-align:middle;margin-right:4px;"><use href="'+esc(href)+'"></use></svg>':'';
+            const name=targetMode?'<button type="button" data-action="'+esc(r.hrid)+'" style="background:none;border:0;color:inherit;cursor:pointer;text-align:left;font:inherit;padding:0;" title="'+esc(t.rankOpenAction)+'">'+icon+esc(r.name)+'</button>':icon+esc(r.name);
+            const lvTxt='Lv.'+r.req+(r.lv!=null?' <span style="color:#888">('+r.lv+')</span>':'');
+            const warn=!targetMode&&(r.noBid||r.noAsk)?' <span style="color:#e06060;font-size:11px;" title="'+esc(r.noBid?t.rankNoBidTip:t.rankNoAskTip)+'">'+esc(r.noBid?t.rankNoBid:t.rankNoAsk)+'</span>':'';
+            const common=td(idx+1,0,'color:#888;')+td(name+warn,1)+td(esc(r.skill)+' '+lvTxt,2);
+            const rest=targetMode?td(fmtYield(r.per),3)+td(fmtYield(r.rate),4)+td(r.count?r.count.toLocaleString():'—',5)+td(r.count?fmtHours(r.count/r.aph):'—',6)+td(market?fmt(r.net):'—',7)+td(fmt(r.xp),8):td(fmt(r.value),3)+td(r.hasInputs?fmt(r.net):'<span style="color:#666">=</span>',4)+td(fmt(r.xp),5);
+            return '<tr style="'+(r.can===false?'opacity:.45;':'')+'border-top:1px solid #2c3050;">'+common+rest+'</tr>';
         }).join('');
-        body.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:12px;color:#ddd;font-family:inherit;"><thead><tr>${th}</tr></thead><tbody>${trs}</tbody></table>`;
+        body.innerHTML='<table style="width:100%;border-collapse:collapse;font-size:12px;color:#ddd;font-family:inherit;"><thead><tr>'+th+'</tr></thead><tbody>'+trs+'</tbody></table>';
+    }
+
+    // One explicit user click opens a navigation/detail panel and fills only its count.
+    // Never call a start/queue/stop control, never send a game request.
+    let rankNavBusy=false;
+    const rankPanels=()=>[...document.querySelectorAll('[class*="SkillActionDetail_skillActionDetail"]')].filter(p=>p.getClientRects().length);
+    const waitRank=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    async function waitRankFor(get,ms=1500){
+        for(let elapsed=0;elapsed<=ms;elapsed+=75){const value=get();if(value)return value;await waitRank(75);}
+        return null;
+    }
+    function rankNotice(message){
+        const n=document.createElement('div');n.textContent=message;n.style.cssText='position:fixed;z-index:100001;bottom:24px;left:50%;transform:translateX(-50%);padding:9px 15px;background:#303959;color:#f0d49a;border:1px solid #7a6b44;border-radius:6px;font:13px system-ui;max-width:90vw;pointer-events:none';
+        document.body.append(n);setTimeout(()=>n.remove(),4500);
+    }
+    function rankFillNative(panel,count){
+        const list=[...panel.querySelectorAll('[class*="maxActionCountInput"] input')].filter(e=>!e.disabled&&!e.readOnly);
+        if(list.length!==1||!Number.isSafeInteger(count)||count<=0)return false;
+        const input=list[0],setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;
+        if(!setter||(input.hasAttribute('max')&&count>Number(input.max))||(input.hasAttribute('min')&&count<Number(input.min)))return false;
+        setter.call(input,String(count));input.dispatchEvent(new Event('input',{bubbles:true}));return true;
+    }
+    async function openRankedAction(hrid,item,quantity){
+        if(rankNavBusy)return;rankNavBusy=true;
+        const zh=getLang()==='zh',note=(cn,en)=>rankNotice(zh?cn:en);
+        try{
+            const cd=getClientData(),act=cd?.actionDetailMap?.[hrid];if(!act)return;
+            const type=act.type,skill=type.split('/').pop();
+            const matchingPanel=()=>rankPanels().find(p=>findActionHrid(p,cd)===hrid);
+            let panel=matchingPanel();
+            if(!panel){
+                // If another action detail is open, close only its explicit native close control.
+                const open=rankPanels();
+                if(open.length){
+                    const p=open[0],close=[...p.querySelectorAll('[aria-label="Close"],[aria-label="关闭"],[class*="closeButton"],[class*="CloseButton"],[class*="closeIcon"]')].find(e=>e.getClientRects().length);
+                    if(close){const control=close.closest('button')||close;if(typeof control.click==='function')control.click();else control.dispatchEvent(new MouseEvent('click',{bubbles:true}));await waitRankFor(()=>!rankPanels().length,800);}
+                    if(rankPanels().length){note('请关闭当前行动窗口后重试。','Close the current action window and try again.');return;}
+                }
+                const tile=()=>[...document.querySelectorAll('[class*="SkillAction_skillAction"]')].filter(e=>e.getClientRects().length&&tileActions(e,cd,type).some(x=>x.hrid===hrid));
+                let tiles=tile();
+                if(tiles.length!==1){
+                    const links=[...document.querySelectorAll('[class*="NavigationBar_navigationLink"]')].filter(e=>{
+                        const href=spriteHref(e.querySelector('use'));return href.includes('skills_sprite')&&href.split('#').pop()===skill;
+                    });
+                    if(links.length!==1){note('找不到对应技能页，请手动打开。','Skill page not found; open it manually.');return;}
+                    links[0].click();
+                    await waitRankFor(()=>activeSkillType()===type||tile().length===1);
+                    tiles=tile();
+                }
+                if(tiles.length!==1&&act.category){
+                    const cat=normalizedName(catLabel(cd,act.category));
+                    // Only select a uniquely named category tab in the main skill pane, never an action button.
+                    const tabs=[...document.querySelectorAll('[role="tab"],[class*="Tab_tab"],[class*="Tabs_tab"]')].filter(e=>e.getClientRects().length&&normalizedName(e.textContent)===cat&&!e.closest('[class*="Inventory"],[class*="Chat"],[class*="SkillActionDetail"]'));
+                    if(tabs.length===1){tabs[0].click();await waitRankFor(()=>tile().length===1);tiles=tile();}
+                }
+                if(tiles.length!==1){note('已打开对应技能页；找不到唯一行动，请手动选择。','Skill page opened; select the action manually.');return;}
+                tiles[0].click();panel=await waitRankFor(matchingPanel);
+            }
+            if(!panel){note('无法确认行动窗口，未填入次数。','Could not verify the action panel; count unchanged.');return;}
+            if(!quantity)return;
+            const model=window.__mwiActionEstimate.getPanelOutputModel(panel);
+            if(!model||model.hrid!==hrid){note('无法确认产出，未填入次数。','Could not verify output; count unchanged.');return;}
+            // Verify that the target item is actually visible in the native output details.
+            const visible=[...panel.querySelectorAll('use')].some(u=>!u.closest('[class*="mwi-"]')&&spriteHref(u).includes('items_sprite')&&'/items/'+spriteHref(u).split('#').pop()===item);
+            const verified=window.__mwiTargetOutput?.getPanelYield?.(panel,item);
+            const per=verified?.expected??model.parts.filter(p=>p.h===item).reduce((sum,p)=>sum+p.amount*p.p,0),count=rankCount(quantity,per);
+            if(!visible||!count||!rankFillNative(panel,count)){note('无法确认目标产出或次数，未填入。','Could not verify target output or count; count unchanged.');return;}
+            await waitRank(120);
+            const input=panel.querySelector('[class*="maxActionCountInput"] input');
+            if(Number(input?.value?.replace(/,/g,''))!==count)note('游戏未接受次数，请手动输入 '+count.toLocaleString()+' 次。','Game did not accept the count; enter '+count.toLocaleString()+' manually.');
+        }catch(e){note('无法打开行动，请手动选择。','Could not open the action; select it manually.');}
+        finally{rankNavBusy=false;}
     }
 
     function openRank() {
@@ -1072,13 +1225,15 @@
         const btn = 'border:none;border-radius:4px;padding:4px 10px;cursor:pointer;font-size:12px;';
         const sel = 'background:#2a2e52;color:#ddd;border:1px solid #444a7a;border-radius:4px;padding:3px 6px;font-size:12px;';
         modal.innerHTML = `
-            <div style="width:min(760px,94vw);max-height:84vh;display:flex;flex-direction:column;background:#181a33;color:#ddd;border:1px solid #444a7a;border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.6);text-align:left;">
+            <div class="mwi-rank-dialog" style="width:min(760px,94vw);max-height:84vh;display:flex;flex-direction:column;background:#181a33;color:#ddd;border:1px solid #444a7a;border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.6);text-align:left;">
                 <div style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid #2c3050;">
-                    <b style="font-size:15px;flex:1;">${t.rankTitle}</b>
+                    <b class="mwi-rank-title" style="font-size:15px;flex:1;">${t.rankTitle}</b>
                     <button class="mwi-rank-refresh" style="${btn}background:#3a3f63;color:#ddd;">${t.rankRefresh}</button>
                     <button class="mwi-rank-close" style="${btn}background:transparent;color:#ddd;font-size:18px;padding:0 6px;">✕</button>
                 </div>
                 <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 14px;">
+                    <button data-mode="profit" style="${btn}">${t.rankProfitMode}</button>
+                    <button data-mode="target" style="${btn}">${t.rankTargetMode}</button>
                     <button data-scope="can" style="${btn}">${t.rankCan}</button>
                     <button data-scope="all" style="${btn}">${t.rankAll}</button>
                     <select class="mwi-rank-skill" style="${sel}">${skillOpts}</select>
@@ -1088,19 +1243,35 @@
                         <option value="net">${t.rankSortNet}</option>
                         <option value="xp">${t.rankSortXp}</option>
                     </select>
+                    <select class="mwi-rank-target-sort" style="${sel}display:none;"><option value="rate">${t.rankRate}</option><option value="net">${t.rankSortNet}</option><option value="xp">${t.rankSortXp}</option></select>
                     <select class="mwi-rank-sell" style="${sel}" title="${esc(t.rankSellTip)}">
                         <option value="bid">${t.rankSellBid}</option>
                         <option value="ask">${t.rankSellAsk}</option>
                     </select>
                     <span class="mwi-rank-meta" style="color:#888;font-size:11px;"></span>
                 </div>
+                <div class="mwi-rank-target-controls" style="display:none;gap:8px;align-items:center;flex-wrap:wrap;padding:0 14px 8px;">
+                    <input class="mwi-rank-search" placeholder="${esc(t.rankSearch)}" aria-label="${esc(t.rankSearch)}" style="${sel}width:150px;">
+                    <select class="mwi-rank-target" aria-label="${esc(t.rankChoose)}" style="${sel}min-width:180px;max-width:100%;"></select>
+                    <input class="mwi-rank-quantity" placeholder="${esc(t.rankQuantity)}" aria-label="${esc(t.rankQuantity)}" inputmode="numeric" style="${sel}width:125px;">
+                </div>
                 <div class="mwi-rank-body" style="overflow:auto;flex:1;padding:0 6px;"></div>
-                <div style="padding:8px 14px;color:#888;font-size:11px;border-top:1px solid #2c3050;">${t.rankNote}</div>
+                <div class="mwi-rank-note" style="padding:8px 14px;color:#888;font-size:11px;border-top:1px solid #2c3050;">${t.rankNote}</div>
             </div>`;
         document.body.appendChild(modal);
-
+        modal.querySelector('.mwi-rank-quantity').value=rankPref.quantity||'';
+        modal.addEventListener('input',e=>{
+            if(e.target.matches('.mwi-rank-search,.mwi-rank-quantity')){
+                if(e.target.matches('.mwi-rank-quantity'))rankPref.quantity=e.target.value;
+                renderRank();saveRankPref();
+            }
+        });
         modal.addEventListener('click', e => {
             if (e.target === modal || e.target.closest('.mwi-rank-close')) { modal.remove(); return; }
+            const mode=e.target.closest('[data-mode]');
+            if(mode){rankPref.mode=mode.dataset.mode;if(rankPref.mode==='target'){rankPref.skill='';rankPref.cat='';rankPref.targetSort='rate';}saveRankPref();renderRank();return;}
+            const action=e.target.closest('button[data-action]');
+            if(action&&e.isTrusted){const hrid=action.dataset.action;const item=rankPref.target;const qty=rankQty(rankPref.quantity);modal.remove();openRankedAction(hrid,item,qty);return;}
             const sc = e.target.closest('[data-scope]');
             if (sc) { rankPref.scope = sc.dataset.scope; saveRankPref(); renderRank(); return; }
             if (e.target.closest('.mwi-rank-refresh')) {
@@ -1115,6 +1286,8 @@
             if (e.target.matches('.mwi-rank-skill')) { rankPref.skill = e.target.value; rankPref.cat = ''; }
             if (e.target.matches('.mwi-rank-cat')) rankPref.cat = e.target.value;
             if (e.target.matches('.mwi-rank-sort')) rankPref.sort = e.target.value;
+            if(e.target.matches('.mwi-rank-target-sort'))rankPref.targetSort=e.target.value;
+            if(e.target.matches('.mwi-rank-target')){rankPref.target=e.target.value;modal.querySelector('.mwi-rank-search').value='';}
             if (e.target.matches('.mwi-rank-sell')) rankPref.sell = e.target.value;
             saveRankPref();
             renderRank();
