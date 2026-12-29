@@ -45,22 +45,22 @@ Shows projected levels, XP, gross value, net value after direct inputs, and hour
 
 - 比较采集与生产行动的每小时产值、利润和经验，使用原生行动图标（找不到时使用单个主要产物图标）。
 - 筛选可执行行动、技能及其分类。
-- 按产值、扣原料利润或经验排序。
+- 点击任意数据列表头按升序或降序排序，当前排序列高亮显示。
 - 可选择直接卖给买单或按卖单价格估算；显示市场快照时间。
 - 兼容中文和英文游戏界面。
 
-Compare hourly value, profit, and XP; filter by skill, category, and eligibility; select bid or ask valuation. The interface supports Chinese and English.
+Compare hourly value, profit, and XP; filter by skill, category, and eligibility; select bid or ask valuation. Click any data column header to sort ascending or descending. The interface supports Chinese and English.
 
 ### 目标产出排行 / Target output ranking
 
 在收益排行窗口切换到「目标产出排行」，点击目标物品选择器，按游戏物品分类和资源/装备子分类浏览图标，也可跨分类搜索。可选物品随技能、行动分类及等级范围筛选。选择物品后填写希望新增的数量。
 
 - 比较八种采集与生产技能的直接产出、精华和稀有掉落来源，默认按每小时预期产量排序。
-- 显示每次期望产量、每小时产量、所需次数、预计时间、利润与经验；支持按技能、类别、等级和收益排序。
+- 显示每次期望产量、每小时产量、所需次数、预计时间、利润与经验；所有数据列支持点击表头升序或降序。预计时间自动显示月（按30天）、天、小时或分钟，悬停查看按小时和分钟显示的完整估计。
 - 点击行动名称，尝试定位到原生技能页、类别及行动详情；确认行动与目标物品后填入次数，玩家自行点击开始或入队。不确认时保持次数不变。
 - 行动资格仅按等级判断，未检查其他解锁条件或材料充足性。概率产量不是保证。
 
-Switch to Target Output Ranking, browse the icon picker by game item category and resource/equipment subgroup (or search across categories), select an item and enter the amount to gain. Available items follow the skill, action category and eligibility filters. Compare expected output per action/hour, required actions, time, profit and XP across the eight skilling professions. Clicking an action attempts to open its native detail and fill its count only after verifying the action and output. You must start or queue it manually. Eligibility checks the skill level only.
+Switch to Target Output Ranking, browse the icon picker by game item category and resource/equipment subgroup (or search across categories), select an item and enter the amount to gain. Available items follow the skill, action category and eligibility filters. Compare expected output per action/hour, required actions, time, profit and XP across the eight skilling professions. All data column headers support ascending/descending sorting. Duration is formatted in months (30 days), days, hours or minutes, with an hours/minutes tooltip. Clicking an action attempts to open its native detail and fill its count only after verifying the action and output. You must start or queue it manually. Eligibility checks the skill level only.
 
 ### 计算说明 / Calculation notes
 
