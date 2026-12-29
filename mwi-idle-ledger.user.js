@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [银河奶牛] 挂机流水
 // @namespace    mwi-idle-ledger
-// @version      0.1.10
+// @version      0.1.11
 // @homepageURL  https://github.com/Sophophobia/MWIMods
 // @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-idle-ledger.user.js
 // @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-idle-ledger.user.js
@@ -196,6 +196,8 @@
   "消耗品栏更新": "Consumable slot update",
   "饮品栏更新": "Drink slot update",
   "未归属经验": "Unattributed XP",
+  "部分经验按迷宫进行时间归属，服务器未明确标明具体来源。": "Some XP is attributed by the labyrinth session time; the server did not explicitly identify its source.",
+  "总经验（未提供技能明细）": "Total XP (no skill breakdown)",
   "未识别行动": "Unknown activity",
   "冰霜巫师":"Ice Sorcerer",
   "绛红奶牛":"Crimson Cow",
@@ -734,7 +736,15 @@
         if (current.run?.actionId===id) { endRun(current,base.time,'行动完成'); syncQueue(current,base.time); }
       }
     } else {
-      if(xp.length)persist({...base,type:'action',action:'未归属经验',runId:null,changes:[],xp});
+      if(xp.length){
+        // A standalone skill update can arrive during a labyrinth room, separately from item and combat updates.
+        // Attribute only with a matching active maze, and preserve the tentative provenance.
+        const maze=isLabAction(current.run?.action)?current.run:null;
+        const explicit=maze&&(msg.actionHrid===maze.action||(!msg.actionHrid&&/^labyrinth_/.test(msg.type)));
+        const inferred=maze&&!explicit&&/^(character_)?skills?_updated$/.test(msg.type)&&!msg.actionHrid;
+        const owner=explicit||inferred?maze:null;
+        persist({...base,type:'action',action:owner?.action||'未归属经验',actionId:owner?.actionId??null,runId:owner?.runId??null,changes:[],xp,source:msg.type,...(inferred?{xpAttribution:'labyrinth_time'}:{})});
+      }
       // 金币钱包变化与市场成交是两个视角：不与成交额相加，避免重复统计挂单、领取、退款。
       trackSeparateDrinks(current,msg,changes,base.time);
       const coin = changes.find(c => c.key === COIN + '::0');
@@ -782,10 +792,15 @@
     return { items, actions, trades, bought, sold, estimated, wallet };
   }
   function buildTimeline(rows, liveRunId, until) {
-    const groups=[], byRun=new Map(); let lastLegacy=null;
-    const newGroup=(r,key)=>({key,action:r.action,start:r.time,end:r.time,hasStart:false,hasEnd:false,live:false,count:0,completionEvents:0,items:new Map(),xp:new Map(),labyrinth:[]});
-    for (const r of rows.slice().sort((a,b)=>a.time-b.time || (a.id||0)-(b.id||0))) {
+    const groups=[], byRun=new Map(), orphanXp=[]; let lastLegacy=null;
+    const newGroup=(r,key)=>({key,action:r.action,start:r.time,end:r.time,hasStart:false,hasEnd:false,live:false,count:0,completionEvents:0,inferredXp:false,items:new Map(),xp:new Map(),labyrinth:[]});
+    const ordered=rows.slice().sort((a,b)=>a.time-b.time||(a.id||0)-(b.id||0));
+    // Re-evaluate legacy orphan XP only within a uniquely observed labyrinth interval.
+    for (const r of ordered) {
       if (r.type!=='action' && r.type!=='action_boundary') continue;
+      if(r.type==='action'&&r.action==='未归属经验'&&!r.runId&&r.xp?.length&&!r.changes?.length){
+        orphanXp.push(r);continue;
+      }
       let g;
       if (r.runId) {
         lastLegacy=null;
@@ -806,6 +821,7 @@
         continue;
       }
       g.count++;
+      if(r.xpAttribution==='labyrinth_time')g.inferredXp=true;
       // Older rows preserve the source but not any action quantity. Count only observed completion events.
       if(r.source==='action_completed')g.completionEvents+=1;
       for(const x of r.xp||[])g.xp.set(x.key,(g.xp.get(x.key)||0)+x.q);
@@ -825,6 +841,22 @@
       if(!g){g=newGroup(r,'lab:'+r.time+':'+groups.length);groups.push(g);}
       g.labyrinth.push({...r.event,time:r.time});g.start=Math.min(g.start,r.time);g.end=Math.max(g.end,r.time);
     }
+    // Do not assign orphan XP merely because there is a maze nearby. Require a unique overlapping run,
+    // a recorded start, and a recorded end or live status; do not alter the stored history.
+    for(const r of orphanXp){
+      const candidates=groups.filter(g=>g.action!=='未归属经验'&&(g.key===liveRunId||g.hasStart||g.hasEnd||g.count))
+        .filter(g=>r.time>=g.start&&r.time<=g.end);
+      const maze=candidates.length===1&&isLabAction(candidates[0].action)&&candidates[0].hasStart&&(candidates[0].hasEnd||candidates[0].live)?candidates[0]:null;
+      // Newer unknown sources stay unattributed unless they are standalone skill updates.
+      const owner=(!r.source||/^(character_)?skills?_updated$/.test(r.source))?maze:null;
+      if(owner){
+        owner.inferredXp=true;
+        for(const x of r.xp)owner.xp.set(x.key,(owner.xp.get(x.key)||0)+x.q);
+      }else{
+        const g=newGroup(r,'xp:'+r.time+':'+(r.id??groups.length));
+        g.count=1;for(const x of r.xp)g.xp.set(x.key,(g.xp.get(x.key)||0)+x.q);groups.push(g);
+      }
+    }
     // 合并因刷新/更新插件而切开的连续相同行动。不同活动或明显的间隔必须保留；
     // 炼金和强化的通用行动标识可能对应不同物品，不按名字合并。
     const merged=[];
@@ -833,7 +865,7 @@
       if(prev&&prev.action===g.action&&g.start-prev.end<=2*60000&&
         !/\/actions\/(alchemy|enhancing)\//.test(g.action)) {
         prev.end=Math.max(prev.end,g.end);
-        prev.hasEnd=g.hasEnd;prev.live=prev.live||g.live;prev.count+=g.count;prev.completionEvents+=g.completionEvents;prev.labyrinth.push(...g.labyrinth);for(const [k,q] of g.xp)prev.xp.set(k,(prev.xp.get(k)||0)+q);
+        prev.hasEnd=g.hasEnd;prev.live=prev.live||g.live;prev.count+=g.count;prev.completionEvents+=g.completionEvents;prev.inferredXp=prev.inferredXp||g.inferredXp;prev.labyrinth.push(...g.labyrinth);for(const [k,q] of g.xp)prev.xp.set(k,(prev.xp.get(k)||0)+q);
         for(const [key,v] of g.items) {
           const total=prev.items.get(key)||{gain:0,used:0};
           total.gain+=v.gain;total.used+=v.used;total.drink=(total.drink||0)+(v.drink||0);
@@ -908,10 +940,21 @@
       .sort((a,b)=>(b.price||0)*b.quantity-(a.price||0)*a.quantity);
     return rows.length?rows.map(r=>'<div class="ledger-item"><span>'+esc(getName(r.key))+(r.drink?' <small>饮品 ×'+exactNum(r.drink)+'</small>':'')+'</span><b class="'+(gain?'positive':'negative')+'">'+(gain?'+':'−')+exactNum(r.quantity)+'</b><small>'+(r.price==null?'缺价':'≈ '+fmt(r.quantity*r.price))+'</small></div>').join(''):'<div class="ledger-note">无记录</div>';
   }
-  const xpTotal=g=>[...g.xp.values()].reduce((a,b)=>a+b,0);
+  function isAggregateXp(key){
+    const id=String(key).split('::')[0],tail=id.split('/').pop().toLowerCase();
+    const name=String(clientData?.skillDetailMap?.[id]?.name||getName(id)).trim().toLowerCase();
+    return /^(total|total[_ -]level|total[_ -]experience|total[_ -]xp)$/.test(tail)||/^(total level|total experience|total xp|总等级|总经验|總等級|總經驗)$/.test(name);
+  }
+  function xpBreakdown(g){
+    const all=[...g.xp],individual=all.filter(([k])=>!isAggregateXp(k));
+    if(individual.length)return individual;
+    // If only the aggregate was received, preserve that amount once, without inventing a skill breakdown.
+    return all.length?[[null,Math.max(...all.map(([,q])=>q))]]:[];
+  }
+  const xpTotal=g=>xpBreakdown(g).reduce((sum,[,q])=>sum+q,0);
   function extraDetails(g) {
     let html='';
-    if(g.xp.size)html+='<div class="session-extra"><h4>获得经验</h4>'+table(['技能','经验'],[...g.xp].map(([k,q])=>[esc(getName(k)),'<span class="positive">+'+exactNum(q)+'</span>']))+'</div>';
+    if(g.xp.size)html+='<div class="session-extra"><h4>获得经验</h4>'+table(['技能','经验'],xpBreakdown(g).map(([k,q])=>[esc(k==null?'总经验（未提供技能明细）':getName(k)),'<span class="positive">+'+exactNum(q)+'</span>']))+(g.inferredXp?'<p class="ledger-note">部分经验按迷宫进行时间归属，服务器未明确标明具体来源。</p>':'')+'</div>';
     if(!g.labyrinth.length)return html+(isLabAction(g.action)?'<div class="session-extra ledger-note">未记录房间进度（旧记录无法补录）。</div>':'');
     const types={combat:'战斗',skilling:'生活技能',treasure:'宝藏',start:'起点',descend:'下层入口'};
     html+='<div class="session-extra"><h4>迷宫探索明细</h4>'+table(['时间','楼层 / 房间','内容','结果'],g.labyrinth.slice().sort((a,b)=>a.time-b.time).map(e=>{
