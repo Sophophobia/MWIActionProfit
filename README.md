@@ -53,14 +53,14 @@ Compare hourly value, profit, and XP; filter by skill, category, and eligibility
 
 ### 目标产出排行 / Target output ranking
 
-在收益排行窗口切换到「目标产出排行」，搜索或选择目标物品并填写希望新增的数量。
+在收益排行窗口切换到「目标产出排行」，点击目标物品选择器，按游戏物品分类和资源/装备子分类浏览图标，也可跨分类搜索。可选物品随技能、行动分类及等级范围筛选。选择物品后填写希望新增的数量。
 
 - 比较八种采集与生产技能的直接产出、精华和稀有掉落来源，默认按每小时预期产量排序。
 - 显示每次期望产量、每小时产量、所需次数、预计时间、利润与经验；支持按技能、类别、等级和收益排序。
 - 点击行动名称，尝试定位到原生技能页、类别及行动详情；确认行动与目标物品后填入次数，玩家自行点击开始或入队。不确认时保持次数不变。
 - 行动资格仅按等级判断，未检查其他解锁条件或材料充足性。概率产量不是保证。
 
-Switch to Target Output Ranking, search/select an item and enter the amount to gain. Compare expected output per action/hour, required actions, time, profit and XP across the eight skilling professions. Clicking an action attempts to open its native detail and fill its count only after verifying the action and output. You must start or queue it manually. Eligibility checks the skill level only.
+Switch to Target Output Ranking, browse the icon picker by game item category and resource/equipment subgroup (or search across categories), select an item and enter the amount to gain. Available items follow the skill, action category and eligibility filters. Compare expected output per action/hour, required actions, time, profit and XP across the eight skilling professions. Clicking an action attempts to open its native detail and fill its count only after verifying the action and output. You must start or queue it manually. Eligibility checks the skill level only.
 
 ### 计算说明 / Calculation notes
 
