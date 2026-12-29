@@ -83,11 +83,11 @@ Automatically records observed server updates while online. Open the Idle Ledger
 ### 挂机时间线 / Activity timeline
 
 - 按连续行动分段，显示行动图标、开始与结束时间、时长及状态。
-- 每段行动可折叠，单行显示行动完成事件数、经验、收获、支出及净值估算。次数带 * 表示已记录的完成事件数，可能不包含效率加成的额外次数；没有依据时显示 —。
+- 每段行动可折叠，单行显示行动次数、经验、收获、支出及净值估算。行动次数按同一队列行动的服务器累计计数（currentCount）增量记录，包括计数中的效率额外结算。* 表示只有完成事件数，+? 表示部分实际次数未确认；旧记录不补算，没有依据时显示 —。
 - 展开查看实际物品增减、可确认的茶水消耗以及各项技能经验。总等级汇总经验不重复计入；迷宫期间单独收到的技能经验可按行动时段归属，并明确标记推定来源。
 - 迷宫记录可展示收到的楼层、房间、怪物或技能、进入及失败次数、清理状态；无法观察到的细节不推测。
 
-An expandable session timeline shows action icons, time ranges, durations, recorded completion event counts (not guaranteed total executions), item gains and costs, observed drink consumption and skill XP. Labyrinth details are shown when corresponding server data is observed. Standalone XP can be attributed to an observed labyrinth session and is marked as inferred; aggregate XP does not double-count skill XP.
+An expandable session timeline shows action icons, time ranges, durations, server-confirmed action counter deltas (including extra completions reflected in the counter; * for event-only history, +? for partially unknown counts), item gains and costs, observed drink consumption and skill XP. Labyrinth details are shown when corresponding server data is observed. Standalone XP can be attributed to an observed labyrinth session and is marked as inferred; aggregate XP does not double-count skill XP.
 
 ### 总览 / Overview
 
