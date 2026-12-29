@@ -5,7 +5,7 @@
 // @homepageURL  https://github.com/Sophophobia/MWIMods
 // @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-action-estimate.user.js
 // @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-action-estimate.user.js
-// @version      0.2.19
+// @version      0.2.20
 // @description  在行动详情面板里显示做完后技能等级、产出总价和每小时入账；另有全部行动的每小时收益排行
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
@@ -1189,16 +1189,21 @@
     function renderRank() {
         const modal=document.getElementById('mwi-rank-modal');if(!modal)return;
         const t=T(),body=modal.querySelector('.mwi-rank-body'),meta=modal.querySelector('.mwi-rank-meta'),cd=getClientData();
-        if(!cd?.actionDetailMap){body.textContent=t.rankNoData;return;}
         const targetMode=rankPref.mode==='target';
-        if(!market&&!targetMode){body.textContent=t.rankNoMarket;loadMarket();return;}
-        harvestTiles(cd);prepareRankIcons();
         modal.querySelector('.mwi-rank-dialog').style.width=targetMode?'min(1080px,96vw)':'min(760px,94vw)';
-        modal.querySelector('.mwi-rank-title').textContent=targetMode?t.rankTargetMode:t.rankTitle;
+        modal.querySelector('.mwi-rank-dialog').setAttribute('aria-label',targetMode?t.rankTargetMode:t.rankTitle);
         modal.querySelector('.mwi-rank-note').textContent=targetMode?t.rankTargetNote:t.rankNote;
         modal.querySelector('.mwi-rank-target-controls').style.display=targetMode?'flex':'none';
-        modal.querySelectorAll('[data-mode]').forEach(b=>{b.style.background=b.dataset.mode===rankPref.mode?CONFIG.color:'#3a3f63';b.style.color=b.dataset.mode===rankPref.mode?'#111':'#ddd';});
+        modal.querySelectorAll('.mwi-rank-mode-tab').forEach(b=>{
+            const active=b.dataset.mode===rankPref.mode;
+            b.style.color=active?CONFIG.color:'#a5aac5';
+            b.style.borderBottomColor=active?CONFIG.color:'transparent';
+            b.setAttribute('aria-pressed',String(active));
+        });
         modal.querySelectorAll('[data-scope]').forEach(b=>{b.style.background=b.dataset.scope===rankPref.scope?CONFIG.color:'#3a3f63';b.style.color=b.dataset.scope===rankPref.scope?'#111':'#ddd';});
+        if(!cd?.actionDetailMap){body.textContent=t.rankNoData;return;}
+        if(!market&&!targetMode){body.textContent=t.rankNoMarket;loadMarket();return;}
+        harvestTiles(cd);prepareRankIcons();
         modal.querySelector('.mwi-rank-skill').value=rankPref.skill;
         const catSel=modal.querySelector('.mwi-rank-cat'),cats=rankPref.skill?catsOfSkill(cd,rankPref.skill):[];
         if(cats.length>1){
@@ -1335,16 +1340,20 @@
             .concat(RANK_SKILLS.map(k => `<option value="${k}">${esc(cd ? skillLabel(cd, '/action_types/' + k) : k)}</option>`)).join('');
         const btn = 'border:none;border-radius:4px;padding:4px 10px;cursor:pointer;font-size:12px;';
         const sel = 'background:#2a2e52;color:#ddd;border:1px solid #444a7a;border-radius:4px;padding:3px 6px;font-size:12px;';
+        const tab = 'appearance:none;background:transparent;border:none;border-bottom:2px solid transparent;border-radius:0;padding:12px 9px 10px;margin:0;cursor:pointer;font-family:inherit;font-size:15px;font-weight:700;line-height:1.3;white-space:nowrap;color:#a5aac5;';
         modal.innerHTML = `
-            <div class="mwi-rank-dialog" style="width:min(760px,94vw);max-height:84vh;display:flex;flex-direction:column;background:#181a33;color:#ddd;border:1px solid #444a7a;border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.6);text-align:left;">
-                <div style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid #2c3050;">
-                    <b class="mwi-rank-title" style="font-size:15px;flex:1;">${t.rankTitle}</b>
-                    <button class="mwi-rank-refresh" style="${btn}background:#3a3f63;color:#ddd;">${t.rankRefresh}</button>
-                    <button class="mwi-rank-close" style="${btn}background:transparent;color:#ddd;font-size:18px;padding:0 6px;">✕</button>
+            <div class="mwi-rank-dialog" role="dialog" aria-label="${esc(t.rankTitle)}" style="width:min(760px,94vw);max-height:84vh;display:flex;flex-direction:column;background:#181a33;color:#ddd;border:1px solid #444a7a;border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.6);text-align:left;">
+                <div style="display:flex;align-items:center;gap:8px;padding:0 14px 0 5px;border-bottom:1px solid #2c3050;flex-wrap:wrap;">
+                    <div role="group" aria-label="${esc(getLang()==='zh'?'排行页面':'Ranking view')}" style="display:flex;align-items:stretch;gap:8px;flex:1 1 auto;min-width:0;flex-wrap:wrap;">
+                        <button type="button" class="mwi-rank-mode-tab" data-mode="profit" aria-pressed="false" style="${tab}">${esc(t.rankProfitMode)}</button>
+                        <button type="button" class="mwi-rank-mode-tab" data-mode="target" aria-pressed="false" style="${tab}">${esc(t.rankTargetMode)}</button>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;margin-left:auto;padding:6px 0;">
+                        <button class="mwi-rank-refresh" style="${btn}background:#3a3f63;color:#ddd;">${t.rankRefresh}</button>
+                        <button class="mwi-rank-close" style="${btn}background:transparent;color:#ddd;font-size:18px;padding:0 6px;">✕</button>
+                    </div>
                 </div>
                 <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 14px;">
-                    <button data-mode="profit" style="${btn}">${t.rankProfitMode}</button>
-                    <button data-mode="target" style="${btn}">${t.rankTargetMode}</button>
                     <button data-scope="can" style="${btn}">${t.rankCan}</button>
                     <button data-scope="all" style="${btn}">${t.rankAll}</button>
                     <select class="mwi-rank-skill" style="${sel}">${skillOpts}</select>
