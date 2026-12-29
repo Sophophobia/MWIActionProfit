@@ -43,13 +43,24 @@ Shows projected levels, XP, gross value, net value after direct inputs, and hour
 
 点击游戏页面右侧的「收益排行」按钮。
 
-- 比较采集与生产行动的每小时产值、利润和经验。
+- 比较采集与生产行动的每小时产值、利润和经验，使用原生行动图标（找不到时使用单个主要产物图标）。
 - 筛选可执行行动、技能及其分类。
 - 按产值、扣原料利润或经验排序。
 - 可选择直接卖给买单或按卖单价格估算；显示市场快照时间。
 - 兼容中文和英文游戏界面。
 
 Compare hourly value, profit, and XP; filter by skill, category, and eligibility; select bid or ask valuation. The interface supports Chinese and English.
+
+### 目标产出排行 / Target output ranking
+
+在收益排行窗口切换到「目标产出排行」，搜索或选择目标物品并填写希望新增的数量。
+
+- 比较八种采集与生产技能的直接产出、精华和稀有掉落来源，默认按每小时预期产量排序。
+- 显示每次期望产量、每小时产量、所需次数、预计时间、利润与经验；支持按技能、类别、等级和收益排序。
+- 点击行动名称，尝试定位到原生技能页、类别及行动详情；确认行动与目标物品后填入次数，玩家自行点击开始或入队。不确认时保持次数不变。
+- 行动资格仅按等级判断，未检查其他解锁条件或材料充足性。概率产量不是保证。
+
+Switch to Target Output Ranking, search/select an item and enter the amount to gain. Compare expected output per action/hour, required actions, time, profit and XP across the eight skilling professions. Clicking an action attempts to open its native detail and fill its count only after verifying the action and output. You must start or queue it manually. Eligibility checks the skill level only.
 
 ### 计算说明 / Calculation notes
 
@@ -115,14 +126,14 @@ Records are stored locally per character and can be exported as JSON. Unobserved
 
 在支持的采集与生产行动详情中，在时长和次数快捷按钮下方（若存在）通过物品图标单选目标产物，并输入希望**新增**的数量（不是目标库存）。
 
-- 根据面板显示的产量与概率计算每次行动的期望产量；同一物品的普通、精华与稀有掉落来源合并计算。
+- 优先使用新版行动预估提供的原始产量及加成，与行动面板逐项核对后计算完整精度；若未安装行动预估或无法匹配原始数据，则回退到面板舍入值并标记。普通、精华与稀有掉落来源合并计算。
 - 目标数量 ÷ 每次期望产量，向上取整，得到建议行动次数。
 - 直接输入目标数量即可同步更新游戏原有的次数输入框，再由玩家自行点击开始或加入队列。默认选中主要产物，同一页面会话内记住每个行动上次选择的产物；不自动恢复数量。
 - 例如永恒牛奶显示普通产出 1.5 × 10%、稀有掉落 1 × 6.1715% 时，目标新增 900 个约需要 4,251 次。
 - 中文 / 英文界面随行动面板语言切换。仅支持可解析的产出面板；不自动开始、停止、排队或发送游戏请求。
-- 概率及数量取自游戏显示值，可能有四舍五入误差；期望值不是实际掉落保证。
+- 回退到面板显示值时可能存在四舍五入误差；期望值不是实际掉落保证。
 
-Select one output using its item icon below the quick duration/count controls (when present), and enter the amount **to gain**, not the desired total inventory. The calculator combines the displayed drop sources of the same item, divides the target by expected yield per action, and rounds up. Typing the target amount updates only the native quantity field; start or queue the action manually. The last selected output per action is remembered for the current page session, but quantities are not restored. Random drops may differ from the expected amount. No gameplay requests are sent by the script.
+Select one output using its item icon below the quick duration/count controls (when present), and enter the amount **to gain**, not the desired total inventory. The calculator uses matching unrounded yield data from the updated Action Estimate script when available (otherwise it labels the rounded panel estimate), combines the drop sources of the same item, divides the target by expected yield per action, and rounds up. Typing the target amount updates only the native quantity field; start or queue the action manually. The last selected output per action is remembered for the current page session, but quantities are not restored. Random drops may differ from the expected amount. No gameplay requests are sent by the script.
 
 ## 许可证 / License
 
