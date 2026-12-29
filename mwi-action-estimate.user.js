@@ -5,7 +5,7 @@
 // @homepageURL  https://github.com/Sophophobia/MWIMods
 // @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-action-estimate.user.js
 // @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-action-estimate.user.js
-// @version      0.2.17
+// @version      0.2.18
 // @description  在行动详情面板里显示做完后技能等级、产出总价和每小时入账；另有全部行动的每小时收益排行
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
@@ -940,7 +940,7 @@
     const RANK_SKILLS = ['milking', 'foraging', 'woodcutting', 'cheesesmithing', 'crafting', 'tailoring', 'cooking', 'brewing'];
     const SKILL_ZH = { milking: '挤奶', foraging: '采摘', woodcutting: '伐木', cheesesmithing: '奶酪锻造', crafting: '制作', tailoring: '缝纫', cooking: '烹饪', brewing: '冲泡' };
     const RANK_PREF_KEY = 'mwi_action_estimate_rank_pref';
-    let rankPref = { scope: 'can', skill: '', cat: '', sort: 'value', sell: 'bid', mode:'profit', target:'', quantity:'', targetSort:'rate' };
+    let rankPref = { scope: 'can', skill: '', cat: '', sort: 'value', sell: 'bid', mode:'profit', target:'', quantity:'', targetSort:'rate', targetCategory:'', targetGroup:'' };
     try { rankPref = Object.assign(rankPref, JSON.parse(localStorage.getItem(RANK_PREF_KEY) || '{}')); } catch (e) { /* 忽略 */ }
     const saveRankPref = () => { try { localStorage.setItem(RANK_PREF_KEY, JSON.stringify(rankPref)); } catch (e) { /* 忽略 */ } };
 
@@ -1059,25 +1059,92 @@
         return '';
     }
     const rankItemName=(cd,h)=>trItem(h)||(getLang()==='zh'?nameCache.i[h]:null)||cd.itemDetailMap?.[h]?.name||h.split('/').pop();
+    // Market-style picker: use the game's item categories and equipment slots.
+    const RANK_ITEM_CATS={
+        currency:['货币','Currency'],resource:['资源','Resources'],equipment:['装备','Equipment'],
+        food:['食物','Food'],drink:['饮料','Drinks'],ability_book:['技能书','Ability books'],
+        loot:['战利品','Loot'],scroll:['卷轴','Scrolls'],dungeon:['迷宫','Dungeon'],other:['其他','Other']
+    };
+    const RANK_ITEM_GROUPS={
+        milk:['牛奶','Milk'],cheese:['奶酪','Cheese'],essence:['精华','Essence'],wood:['原木 / 木板','Wood'],
+        textile:['纤维 / 皮革 / 布料','Textiles'],tea_leaf:['茶叶','Tea leaves'],coffee_bean:['咖啡豆','Coffee beans'],
+        fruit:['水果 / 采摘物','Fruit / Forage'],stone:['石料 / 宝石','Stone / Gems'],
+        tea:['茶','Tea'],coffee:['咖啡','Coffee'],other:['其他','Other'],
+        head:['头部','Head'],body:['身体','Body'],legs:['腿部','Legs'],feet:['脚部','Feet'],hands:['手部','Hands'],
+        main_hand:['主手','Main hand'],off_hand:['副手','Off hand'],two_hand:['双手','Two-hand'],ring:['戒指','Ring'],
+        earrings:['耳环','Earrings'],neck:['项链','Neck'],pouch:['袋子','Pouch'],back:['背部','Back'],waist:['腰带','Waist'],tool:['工具','Tools']
+    };
+    const rankLastId=h=>String(h||'').split('/').pop();
+    const rankLocalized=(map,key)=>map[key]?.[getLang()==='zh'?0:1];
+    function rankItemCategory(cd,h){
+        const cat=cd.itemDetailMap?.[h]?.categoryHrid;
+        return typeof cat==='string'&&cat?cat:'/item_categories/other';
+    }
+    function rankItemCategoryName(cd,cat){
+        return trFlat()?.[cat]||rankLocalized(RANK_ITEM_CATS,rankLastId(cat))||cd.itemCategoryDetailMap?.[cat]?.name||rankLastId(cat).replace(/_/g,' ');
+    }
+    function rankItemGroup(cd,h,cat){
+        const item=cd.itemDetailMap?.[h],key=rankLastId(h),category=rankLastId(cat);
+        if(category==='equipment'){
+            const slot=rankLastId(item?.equipmentDetail?.type);
+            return slot.endsWith('_tool')?'tool':slot||'other';
+        }
+        if(category==='drink')return /(?:^|_)tea$/.test(key)?'tea':/(?:^|_)coffee$/.test(key)?'coffee':'other';
+        if(category!=='resource')return '';
+        if(/(?:^|_)essence$/.test(key))return 'essence';
+        if(/(?:^|_)milk$/.test(key))return 'milk';
+        if(/(?:^|_)cheese$/.test(key))return 'cheese';
+        if(/(?:^|_)(?:log|lumber|branch)$/.test(key))return 'wood';
+        if(/(?:^|_)(?:fiber|fabric|hide|leather|cotton|silk|fur|fluff|wool|linen)$/.test(key))return 'textile';
+        if(/(?:^|_)tea_leaf$/.test(key))return 'tea_leaf';
+        if(/(?:^|_)coffee_bean$/.test(key))return 'coffee_bean';
+        if(/(?:berry|apple|orange|plum|peach|grape|banana|cherry|mushroom|fruit|pear)$/.test(key))return 'fruit';
+        if(/(?:stone|gem|meteorite|ore|crystal|amber|amethyst|ruby|sapphire|emerald|diamond|topaz)$/.test(key))return 'stone';
+        return 'other';
+    }
+    function rankItemGroupName(cd,key){
+        const id='/equipment_types/'+key;
+        return rankLocalized(RANK_ITEM_GROUPS,key)||trFlat()?.[id]||cd.equipmentTypeDetailMap?.[id]?.name||key.replace(/_/g,' ');
+    }
+    function rankItemIcon(h,size=24){
+        const id=rankLastId(h);
+        for(const [path,rec] of rankSprites)if(rec.type==='items'&&rec.ids.has(id))
+            return '<svg aria-hidden="true" width="'+size+'" height="'+size+'" style="flex:none;vertical-align:middle;"><use href="'+esc(path+'#'+id)+'"></use></svg>';
+        return '<span aria-hidden="true" style="width:'+size+'px;height:'+size+'px;display:inline-grid;place-items:center;flex:none;color:#8085a9;">◇</span>';
+    }
+    function rankTargetEntries(rows,cd){
+        return [...new Set(rows.flatMap(r=>Object.keys(r.outputs).filter(h=>r.outputs[h]>0)))].map(h=>{
+            const cat=rankItemCategory(cd,h);
+            return {h,name:rankItemName(cd,h),cat,group:rankItemGroup(cd,h,cat)};
+        }).sort((a,b)=>(cd.itemDetailMap?.[a.h]?.sortIndex??Number.MAX_SAFE_INTEGER)-(cd.itemDetailMap?.[b.h]?.sortIndex??Number.MAX_SAFE_INTEGER)||a.name.localeCompare(b.name,getLang()==='zh'?'zh-CN':'en'));
+    }
     function rankTargetOptions(modal,rows,cd){
-        const search=modal.querySelector('.mwi-rank-search').value.trim().toLowerCase();
-        const select=modal.querySelector('.mwi-rank-target');
-        const entries=Array.from(new Set(rows.flatMap(r=>Object.keys(r.outputs)))).map(h=>[h,rankItemName(cd,h)])
-            .sort((a,b)=>a[1].localeCompare(b[1],getLang()==='zh'?'zh-CN':'en'));
-        const matches=entries.filter(([h,name])=>!search||name.toLowerCase().includes(search)||h.toLowerCase().includes(search));
-        if(search){
-            const exact=matches.filter(([h,name])=>name.toLowerCase()===search||h.toLowerCase()===search);
-            if(exact.length===1)rankPref.target=exact[0][0];
-            else if(matches.length===1)rankPref.target=matches[0][0];
+        const zh=getLang()==='zh',search=modal.querySelector('.mwi-rank-search').value.trim().toLowerCase();
+        const select=modal.querySelector('.mwi-rank-target'),panel=modal.querySelector('.mwi-rank-picker');
+        const entries=rankTargetEntries(rows,cd);
+        const setHtml=(el,html)=>{if(el.dataset.html!==html){el.innerHTML=html;el.dataset.html=html;}};
+        setHtml(select,(rankPref.target?rankItemIcon(rankPref.target)+'<span>'+esc(rankItemName(cd,rankPref.target))+'</span>':'<span>'+esc(T().rankChoose)+'</span>')+'<span style="margin-left:auto;">'+(modal.dataset.pickerOpen==='1'?'▴':'▾')+'</span>');
+        select.setAttribute('aria-expanded',String(modal.dataset.pickerOpen==='1'));
+        panel.style.display=modal.dataset.pickerOpen==='1'?'flex':'none';
+        if(panel.style.display==='none')return;
+        const categories=[...new Set(entries.map(e=>e.cat))].sort((a,b)=>(cd.itemCategoryDetailMap?.[a]?.sortIndex??999)-(cd.itemCategoryDetailMap?.[b]?.sortIndex??999)||rankItemCategoryName(cd,a).localeCompare(rankItemCategoryName(cd,b)));
+        if(!categories.includes(rankPref.targetCategory)){
+            const selected=entries.find(e=>e.h===rankPref.target);
+            rankPref.targetCategory=selected?.cat||categories.find(c=>rankLastId(c)==='resource')||categories[0]||'';
+            rankPref.targetGroup='';
         }
-        if(rankPref.target&&!entries.some(([h])=>h===rankPref.target))rankPref.target='';
-        const list=matches.slice();
-        if(rankPref.target&&!list.some(([h])=>h===rankPref.target)){
-            const selected=entries.find(([h])=>h===rankPref.target);if(selected)list.unshift(selected);
-        }
-        const html='<option value="">'+esc(T().rankChoose)+'</option>'+list.map(([h,n])=>'<option value="'+esc(h)+'">'+esc(n)+'</option>').join('');
-        if(select.dataset.html!==html){select.innerHTML=html;select.dataset.html=html;}
-        select.value=rankPref.target;
+        const tab=(attr,key,label,active)=>'<button type="button" '+attr+'="'+esc(key)+'" aria-pressed="'+active+'" style="cursor:pointer;font:inherit;font-size:12px;border:1px solid '+(active?CONFIG.color:'#42486d')+';border-radius:4px;padding:4px 9px;background:'+(active?CONFIG.color:'#2a2e52')+';color:'+(active?'#181a33':'#ddd')+';">'+esc(label)+'</button>';
+        setHtml(panel.querySelector('.mwi-rank-item-cats'),categories.map(c=>tab('data-item-cat',c,rankItemCategoryName(cd,c),!search&&c===rankPref.targetCategory)).join(''));
+        const inCat=entries.filter(e=>e.cat===rankPref.targetCategory);
+        const groups=[...new Set(inCat.map(e=>e.group).filter(Boolean))].sort((a,b)=>a==='other'?1:b==='other'?-1:rankItemGroupName(cd,a).localeCompare(rankItemGroupName(cd,b),zh?'zh-CN':'en'));
+        if(!groups.includes(rankPref.targetGroup))rankPref.targetGroup='';
+        const groupEl=panel.querySelector('.mwi-rank-item-groups');
+        groupEl.style.display=!search&&groups.length>1?'flex':'none';
+        setHtml(groupEl,tab('data-item-group','',zh?'全部':'All',!rankPref.targetGroup)+groups.map(g=>tab('data-item-group',g,rankItemGroupName(cd,g),g===rankPref.targetGroup)).join(''));
+        const matches=search?entries.filter(e=>e.name.toLowerCase().includes(search)||e.h.toLowerCase().includes(search)):inCat.filter(e=>!rankPref.targetGroup||e.group===rankPref.targetGroup);
+        const grid=panel.querySelector('.mwi-rank-item-grid');
+        setHtml(grid,matches.length?matches.map(e=>'<button type="button" data-target-item="'+esc(e.h)+'" title="'+esc(e.name)+'" aria-pressed="'+(e.h===rankPref.target)+'" style="display:flex;align-items:center;gap:5px;min-width:0;padding:5px 6px;cursor:pointer;text-align:left;font:inherit;font-size:12px;color:#ddd;background:'+(e.h===rankPref.target?'#49415a':'#252944')+';border:1px solid '+(e.h===rankPref.target?CONFIG.color:'#353a5b')+';border-radius:4px;">'+rankItemIcon(e.h)+'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+esc(e.name)+'</span></button>').join(''):'<span style="color:#aab0c8;padding:6px;grid-column:1/-1;">'+(zh?'没有符合条件的物品':'No matching items')+'</span>');
+        panel.querySelector('.mwi-rank-item-count').textContent=(search?(zh?'搜索结果：':'Results: '):'')+matches.length+(zh?' 种物品':' items');
     }
     function rankQty(raw){const text=String(raw).trim();if(!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(text))return null;const n=Number(text.replace(/,/g,''));return Number.isSafeInteger(n)&&n>0?n:null;}
     function rankCount(q,per){const n=Math.ceil(q/per);return q&&per>0&&Number.isSafeInteger(n)&&n>0?n:null;}
@@ -1109,11 +1176,11 @@
         modal.querySelector('.mwi-rank-sort').value=rankPref.sort;
         modal.querySelector('.mwi-rank-sell').value=rankPref.sell;
         let rows=rankRows(cd,rankPref.sell);
-        if(targetMode)rankTargetOptions(modal,rows,cd);
         const noLevel=rows.every(r=>r.can==null);
         if(rankPref.scope==='can'&&!noLevel)rows=rows.filter(r=>r.can);
         if(rankPref.skill)rows=rows.filter(r=>r.skillKey===rankPref.skill);
         if(rankPref.skill&&rankPref.cat)rows=rows.filter(r=>r.cat===rankPref.cat);
+        if(targetMode)rankTargetOptions(modal,rows,cd);
         const timeStr=marketTime?new Date(marketTime).toLocaleString():'-';
         meta.textContent=t.rankPriceTime(timeStr)+(rankPref.scope==='can'&&noLevel?t.rankNoLevel:'');
         if(targetMode&&!rankPref.target){body.textContent=t.rankTargetPick;return;}
@@ -1251,14 +1318,23 @@
                     <span class="mwi-rank-meta" style="color:#888;font-size:11px;"></span>
                 </div>
                 <div class="mwi-rank-target-controls" style="display:none;gap:8px;align-items:center;flex-wrap:wrap;padding:0 14px 8px;">
-                    <input class="mwi-rank-search" placeholder="${esc(t.rankSearch)}" aria-label="${esc(t.rankSearch)}" style="${sel}width:150px;">
-                    <select class="mwi-rank-target" aria-label="${esc(t.rankChoose)}" style="${sel}min-width:180px;max-width:100%;"></select>
-                    <input class="mwi-rank-quantity" placeholder="${esc(t.rankQuantity)}" aria-label="${esc(t.rankQuantity)}" inputmode="numeric" style="${sel}width:125px;">
+                    <button type="button" class="mwi-rank-target" aria-label="${esc(t.rankChoose)}" aria-expanded="false" style="${sel}display:flex;align-items:center;gap:6px;min-width:205px;max-width:100%;min-height:32px;cursor:pointer;"></button>
+                    <input class="mwi-rank-quantity" placeholder="${esc(t.rankQuantity)}" aria-label="${esc(t.rankQuantity)}" inputmode="numeric" style="${sel}width:125px;min-height:24px;">
+                    <div class="mwi-rank-picker" style="display:none;flex-direction:column;gap:7px;width:100%;min-width:0;padding:9px;box-sizing:border-box;border:1px solid #393e61;border-radius:6px;background:#1f2240;">
+                        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+                            <input class="mwi-rank-search" placeholder="${esc(t.rankSearch)}" aria-label="${esc(t.rankSearch)}" style="${sel}width:180px;">
+                            <span class="mwi-rank-item-count" style="color:#a0a5ba;font-size:11px;"></span>
+                        </div>
+                        <div class="mwi-rank-item-cats" style="display:flex;flex-wrap:wrap;gap:4px;"></div>
+                        <div class="mwi-rank-item-groups" style="display:flex;flex-wrap:wrap;gap:4px;"></div>
+                        <div class="mwi-rank-item-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(126px,1fr));gap:5px;max-height:min(220px,30vh);overflow:auto;overscroll-behavior:contain;"></div>
+                    </div>
                 </div>
                 <div class="mwi-rank-body" style="overflow:auto;flex:1;padding:0 6px;"></div>
                 <div class="mwi-rank-note" style="padding:8px 14px;color:#888;font-size:11px;border-top:1px solid #2c3050;">${t.rankNote}</div>
             </div>`;
         document.body.appendChild(modal);
+        modal.dataset.pickerOpen=rankPref.target?'0':'1';
         modal.querySelector('.mwi-rank-quantity').value=rankPref.quantity||'';
         modal.addEventListener('input',e=>{
             if(e.target.matches('.mwi-rank-search,.mwi-rank-quantity')){
@@ -1269,7 +1345,14 @@
         modal.addEventListener('click', e => {
             if (e.target === modal || e.target.closest('.mwi-rank-close')) { modal.remove(); return; }
             const mode=e.target.closest('[data-mode]');
-            if(mode){rankPref.mode=mode.dataset.mode;if(rankPref.mode==='target'){rankPref.skill='';rankPref.cat='';rankPref.targetSort='rate';}saveRankPref();renderRank();return;}
+            if(mode){if(rankPref.mode!==mode.dataset.mode){rankPref.mode=mode.dataset.mode;if(rankPref.mode==='target'){rankPref.skill='';rankPref.cat='';rankPref.targetSort='rate';modal.dataset.pickerOpen=rankPref.target?'0':'1';}}saveRankPref();renderRank();return;}
+            if(e.target.closest('.mwi-rank-target')){modal.dataset.pickerOpen=modal.dataset.pickerOpen==='1'?'0':'1';renderRank();return;}
+            const itemCat=e.target.closest('[data-item-cat]');
+            if(itemCat){rankPref.targetCategory=itemCat.dataset.itemCat;rankPref.targetGroup='';modal.querySelector('.mwi-rank-search').value='';renderRank();modal.querySelector('.mwi-rank-item-grid').scrollTop=0;saveRankPref();return;}
+            const itemGroup=e.target.closest('[data-item-group]');
+            if(itemGroup){rankPref.targetGroup=itemGroup.dataset.itemGroup;renderRank();modal.querySelector('.mwi-rank-item-grid').scrollTop=0;saveRankPref();return;}
+            const targetItem=e.target.closest('[data-target-item]');
+            if(targetItem){rankPref.target=targetItem.dataset.targetItem;modal.querySelector('.mwi-rank-search').value='';modal.dataset.pickerOpen='0';saveRankPref();renderRank();return;}
             const action=e.target.closest('button[data-action]');
             if(action&&e.isTrusted){const hrid=action.dataset.action;const item=rankPref.target;const qty=rankQty(rankPref.quantity);modal.remove();openRankedAction(hrid,item,qty);return;}
             const sc = e.target.closest('[data-scope]');
@@ -1287,7 +1370,6 @@
             if (e.target.matches('.mwi-rank-cat')) rankPref.cat = e.target.value;
             if (e.target.matches('.mwi-rank-sort')) rankPref.sort = e.target.value;
             if(e.target.matches('.mwi-rank-target-sort'))rankPref.targetSort=e.target.value;
-            if(e.target.matches('.mwi-rank-target')){rankPref.target=e.target.value;modal.querySelector('.mwi-rank-search').value='';}
             if (e.target.matches('.mwi-rank-sell')) rankPref.sell = e.target.value;
             saveRankPref();
             renderRank();
