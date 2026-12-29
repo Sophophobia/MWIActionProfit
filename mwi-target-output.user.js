@@ -3,7 +3,7 @@
 // @name:en      [MWI] Target Output Estimate
 // @namespace    https://github.com/Sophophobia/MWIMods/target-output
 // @author       Sophophobia
-// @version      0.1.2
+// @version      0.1.3
 // @description  按当前行动面板的产量与掉落概率，反算目标产出所需次数；输入目标数量时同步填入次数，不执行游戏操作。
 // @description:en Estimate action count from displayed drop amounts and rates; fill count when the user edits the target, never start or stop actions.
 // @homepageURL  https://github.com/Sophophobia/MWIMods
@@ -24,21 +24,21 @@
     const COUNT = '[class*="maxActionCountInput"] input';
     const ROOT = 'mwi-target-output';
     const sections = [
-        { labels: ['产出', 'Output', 'Outputs'], random: false },
-        { labels: ['精华', 'Essence'], random: true },
-        { labels: ['稀有', 'Rare', 'Rare Drops'], random: true }
+        { labels: ['产出', 'Output', 'Outputs'], random: false, kind:'main' },
+        { labels: ['精华', 'Essence'], random: true, kind:'essence' },
+        { labels: ['稀有', 'Rare', 'Rare Drops'], random: true, kind:'rare' }
     ];
     const states = new WeakMap();
     const preferredItems = new Map();
     const zh = {
         title: '目标产出', amount: '数量', amountLabel: '目标新增数量', per: '平均每次', actions: '次',
         hint: '按概率期望估算，不保证实际产量；输入数量即可填入原生次数框。',
-        fail: '未填入', failTip: '无法填入，请手动输入建议次数。'
+        fail: '未填入', failTip: '无法填入，请手动输入建议次数。', raw:'原始产量及加成（已与面板核对）', rounded:'面板舍入值估算（未获得匹配的原始数据）'
     };
     const en = {
         title: 'Target', amount: 'Qty', amountLabel: 'Amount to gain', per: 'Expected per action',
         actions: 'actions', hint: 'Expected value only; editing the target fills the original count field.',
-        fail: 'Not filled', failTip: 'Could not fill; enter the suggested count manually.'
+        fail: 'Not filled', failTip: 'Could not fill; enter the suggested count manually.', raw:'Raw yields and buffs (matched to panel)', rounded:'Rounded panel estimate (matching raw data unavailable)'
     };
     const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
     const itemId = u => {
@@ -72,7 +72,15 @@
         after.selectNodeContents(row); after.setStartAfter(svg);
         return [clean(before.toString()), clean(after.toString())];
     }
-    function readDrop(section, u, random) {
+    function roundingHalf(s){
+        const decimals=(String(s).match(/\.(\d+)/)||[])[1]?.length||0;
+        return 0.5*Math.pow(10,-decimals);
+    }
+    function amountTolerance(s){
+        const v=clean(s).match(/^([\d,.]+)(?:\s*[-–~]\s*([\d,.]+))?$/);
+        return v?(v[2]?(roundingHalf(v[1])+roundingHalf(v[2]))/2:roundingHalf(v[1])):0;
+    }
+    function readDrop(section, u, random,kind) {
         const svg = u.closest('svg');
         if (!svg) return null;
         const id = itemId(u);
@@ -90,7 +98,8 @@
             const textName = clean(suffix.replace(/(?:~|≈)?\s*[\d,.]+\s*%/g, ''));
             // The visible item label is preferred over the sprite identifier.
             const label = name && !/^icon$/i.test(name) ? name : textName || id.replace(/_/g, ' ');
-            found = { id, name: label, amount, p, href: u.getAttribute('href') || u.getAttribute('xlink:href') || '' };
+            const prob=clean(suffix).match(/([\d,.]+)\s*%/);
+            found = { id, name: label, amount, p, kind, amountTolerance:amountTolerance(prefix), pTolerance:prob?roundingHalf(prob[1])/100:0, href: u.getAttribute('href') || u.getAttribute('xlink:href') || '' };
         }
         return found;
     }
@@ -111,14 +120,39 @@
             const v = valueOf(panel, kind.labels);
             if (!v) continue;
             for (const u of icons(v)) {
-                const drop = readDrop(v, u, kind.random);
+                const drop = readDrop(v, u, kind.random,kind.kind);
                 if (drop) rows.push(drop);
                 else incomplete.add(itemId(u));
             }
         }
         // Never silently omit one source of an item that has multiple drop rows.
-        return aggregate(rows).filter(x => !incomplete.has(x.id));
+        const items=aggregate(rows).filter(x=>!incomplete.has(x.id));
+        let model=null;
+        try{model=window.__mwiActionEstimate?.getPanelOutputModel?.(panel);}catch{}
+        return applyRawModel(items,model);
     }
+    function applyRawModel(items,model){
+        if(!Array.isArray(model?.parts))return items;
+        return items.map(item=>{
+            const raw=model.parts.filter(p=>p.h==='/items/'+item.id);
+            if(raw.length!==item.parts.length)return item;
+            const match=(part,raw)=>part.kind===raw.kind&&Number.isFinite(raw.amount)&&Number.isFinite(raw.p)&&
+                Math.abs(part.amount-raw.amount)<=part.amountTolerance+1e-8&&Math.abs(part.p-raw.p)<=part.pTolerance+1e-8;
+            const used=new Set();
+            // Only use raw precision if every visible drop row has a matching source and compatible rounding.
+            const parts=[];
+            for(const part of item.parts){
+                const i=raw.findIndex((r,j)=>!used.has(j)&&match(part,r));
+                if(i<0)return item;
+                used.add(i);parts.push({...part,amount:raw[i].amount,p:raw[i].p});
+            }
+            const expected=parts.reduce((sum,p)=>sum+p.amount*p.p,0);
+            return expected>0&&Number.isFinite(expected)?{...item,parts,expected,raw:true}:item;
+        });
+    }
+    window.__mwiTargetOutput={getPanelYield:(panel,item)=>{
+        const result=readItems(panel).find(x=>'/items/'+x.id===item);return result?{expected:result.expected,raw:!!result.raw}:null;
+    }};
     function estimate(target, expected) {
         const n = Math.ceil(target / expected);
         return Number.isSafeInteger(target) && target > 0 && Number.isSafeInteger(n) && n > 0 ? n : null;
@@ -291,7 +325,7 @@
             b.style.borderColor=selected?'#f5b84b':'#495573';
             b.style.background=selected?'#484b75':'#292f49';
             b.style.boxShadow=selected?'inset 0 0 0 1px #f5b84b':'none';
-            b.title=it.name+' · '+s.lang.per+' '+Number(it.expected.toPrecision(6));
+            b.title=it.name+' · '+s.lang.per+' '+Number(it.expected.toPrecision(9))+'\n'+(it.raw?s.lang.raw:s.lang.rounded);
         }
     }
     function renderResult(s) {
@@ -301,7 +335,7 @@
         const n = x && estimate(readTarget(s.target.value), x.expected);
         const formula = x ? x.parts.map(p => p.amount + ' × ' + Number((p.p * 100).toPrecision(7)) + '%').join(' + ') : '';
         s.detail.textContent = n ? '≈ ' + n.toLocaleString() + ' ' + tr.actions : '—';
-        s.detail.title = (x ? tr.per + ' ' + Number(x.expected.toPrecision(6)) + ' (' + formula + ')\n' : '')
+        s.detail.title = (x ? tr.per + ' ' + Number(x.expected.toPrecision(9)) + ' (' + formula + ')\n' + (x.raw?tr.raw:tr.rounded)+'\n' : '')
             + (n ? n.toLocaleString() + ' ' + tr.actions + '\n' : '') + (s.failed ? tr.failTip + '\n' : '') + tr.hint;
         s.detail.style.color = s.failed ? '#f0a5a5' : '#e9c477';
         if (s.failed) s.detail.textContent += ' !';
