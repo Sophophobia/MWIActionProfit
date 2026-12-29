@@ -5,7 +5,7 @@
 // @homepageURL  https://github.com/Sophophobia/MWIMods
 // @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-action-estimate.user.js
 // @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-action-estimate.user.js
-// @version      0.2.18
+// @version      0.2.19
 // @description  在行动详情面板里显示做完后技能等级、产出总价和每小时入账；另有全部行动的每小时收益排行
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
@@ -940,7 +940,7 @@
     const RANK_SKILLS = ['milking', 'foraging', 'woodcutting', 'cheesesmithing', 'crafting', 'tailoring', 'cooking', 'brewing'];
     const SKILL_ZH = { milking: '挤奶', foraging: '采摘', woodcutting: '伐木', cheesesmithing: '奶酪锻造', crafting: '制作', tailoring: '缝纫', cooking: '烹饪', brewing: '冲泡' };
     const RANK_PREF_KEY = 'mwi_action_estimate_rank_pref';
-    let rankPref = { scope: 'can', skill: '', cat: '', sort: 'value', sell: 'bid', mode:'profit', target:'', quantity:'', targetSort:'rate', targetCategory:'', targetGroup:'' };
+    let rankPref = { scope: 'can', skill: '', cat: '', sort: 'value', sell: 'bid', mode:'profit', target:'', quantity:'', targetSort:'rate', sortDir:'desc', targetSortDir:'desc', targetCategory:'', targetGroup:'' };
     try { rankPref = Object.assign(rankPref, JSON.parse(localStorage.getItem(RANK_PREF_KEY) || '{}')); } catch (e) { /* 忽略 */ }
     const saveRankPref = () => { try { localStorage.setItem(RANK_PREF_KEY, JSON.stringify(rankPref)); } catch (e) { /* 忽略 */ } };
 
@@ -1149,6 +1149,43 @@
     function rankQty(raw){const text=String(raw).trim();if(!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(text))return null;const n=Number(text.replace(/,/g,''));return Number.isSafeInteger(n)&&n>0?n:null;}
     function rankCount(q,per){const n=Math.ceil(q/per);return q&&per>0&&Number.isSafeInteger(n)&&n>0?n:null;}
     function fmtYield(n){return Number.isFinite(n)&&n>0?n.toLocaleString(undefined,{maximumSignificantDigits:5}):'—';}
+    // The rank number is derived from the current ordering; all data columns are sortable.
+    const rankSortKeys=target=>target?[null,'name','skill','per','rate','count','hours','net','xp']:[null,'name','skill','value','net','xp'];
+    const rankDefaultDir=key=>['name','skill','count','hours'].includes(key)?'asc':'desc';
+    function rankSortState(target){
+        const key=target?'targetSort':'sort',dir=target?'targetSortDir':'sortDir';
+        const selected=rankSortKeys(target).includes(rankPref[key])&&rankPref[key]?rankPref[key]:target?'rate':'value';
+        return {key,dir,selected,direction:rankPref[dir]==='asc'||rankPref[dir]==='desc'?rankPref[dir]:rankDefaultDir(selected)};
+    }
+    function rankSortRows(rows,key,direction,marketAvailable,locale){
+        const compareText=(a,b)=>String(a??'').localeCompare(String(b??''),locale,{numeric:true,sensitivity:'base'});
+        const missing=v=>v==null||(typeof v==='number'&&!Number.isFinite(v));
+        const sign=direction==='asc'?1:-1;
+        return rows.sort((a,b)=>{
+            let cmp=0;
+            if(key==='name')cmp=compareText(a.name,b.name);
+            else if(key==='skill')cmp=compareText(a.skill,b.skill)||(a.req-b.req);
+            else {
+                const av=key==='net'&&!marketAvailable?null:a[key],bv=key==='net'&&!marketAvailable?null:b[key];
+                // Missing data remains at the bottom in both directions.
+                if(missing(av)!==missing(bv))return missing(av)?1:-1;
+                if(!missing(av))cmp=av-bv;
+            }
+            return sign*cmp||compareText(a.name,b.name)||compareText(a.hrid,b.hrid);
+        });
+    }
+    // Calendar-independent estimate: one month is 30 days, not a calendar date.
+    function rankFormatDuration(h,zh=getLang()==='zh'){
+        if(!Number.isFinite(h)||h<0)return '—';
+        const total=Math.round(h*60);
+        if(h>0&&total===0)return zh?'不足1分钟':'<1m';
+        const months=Math.floor(total/43200),days=Math.floor(total/1440)%30,hours=Math.floor(total/60)%24,mins=total%60;
+        const unit=(n,cn,en)=>n+(zh?cn:en);
+        if(months)return [unit(months,'个月','mo'),days?unit(days,'天','d'):'',hours?unit(hours,'小时','h'):''].filter(Boolean).join(' ');
+        if(days)return [unit(days,'天','d'),hours?unit(hours,'小时','h'):''].filter(Boolean).join(' ');
+        if(hours)return [unit(hours,'小时','h'),mins?unit(mins,'分钟','m'):''].filter(Boolean).join(' ');
+        return unit(mins,'分钟','m');
+    }
     function renderRank() {
         const modal=document.getElementById('mwi-rank-modal');if(!modal)return;
         const t=T(),body=modal.querySelector('.mwi-rank-body'),meta=modal.querySelector('.mwi-rank-meta'),cd=getClientData();
@@ -1160,9 +1197,6 @@
         modal.querySelector('.mwi-rank-title').textContent=targetMode?t.rankTargetMode:t.rankTitle;
         modal.querySelector('.mwi-rank-note').textContent=targetMode?t.rankTargetNote:t.rankNote;
         modal.querySelector('.mwi-rank-target-controls').style.display=targetMode?'flex':'none';
-        modal.querySelector('.mwi-rank-sort').style.display=targetMode?'none':'';
-        modal.querySelector('.mwi-rank-target-sort').style.display=targetMode?'':'none';
-        modal.querySelector('.mwi-rank-target-sort').value=rankPref.targetSort;
         modal.querySelectorAll('[data-mode]').forEach(b=>{b.style.background=b.dataset.mode===rankPref.mode?CONFIG.color:'#3a3f63';b.style.color=b.dataset.mode===rankPref.mode?'#111':'#ddd';});
         modal.querySelectorAll('[data-scope]').forEach(b=>{b.style.background=b.dataset.scope===rankPref.scope?CONFIG.color:'#3a3f63';b.style.color=b.dataset.scope===rankPref.scope?'#111':'#ddd';});
         modal.querySelector('.mwi-rank-skill').value=rankPref.skill;
@@ -1173,7 +1207,6 @@
             if(catSel.dataset.html!==html){catSel.innerHTML=html;catSel.dataset.html=html;}
             catSel.value=rankPref.cat;catSel.style.display='';
         }else{catSel.style.display='none';rankPref.cat='';}
-        modal.querySelector('.mwi-rank-sort').value=rankPref.sort;
         modal.querySelector('.mwi-rank-sell').value=rankPref.sell;
         let rows=rankRows(cd,rankPref.sell);
         const noLevel=rows.every(r=>r.can==null);
@@ -1186,13 +1219,24 @@
         if(targetMode&&!rankPref.target){body.textContent=t.rankTargetPick;return;}
         const quantity=rankQty(rankPref.quantity);
         if(targetMode){
-            rows=rows.filter(r=>r.outputs[rankPref.target]>0&&r.aph>0).map(r=>({...r,per:r.outputs[rankPref.target],rate:r.outputs[rankPref.target]*r.aph,count:rankCount(quantity,r.outputs[rankPref.target])}));
-            rows.sort((a,b)=>b[rankPref.targetSort]-a[rankPref.targetSort]||b.rate-a.rate);
-        }else rows.sort((a,b)=>b[rankPref.sort]-a[rankPref.sort]);
+            rows=rows.filter(r=>r.outputs[rankPref.target]>0&&r.aph>0).map(r=>{
+                const per=r.outputs[rankPref.target],count=rankCount(quantity,per);
+                return {...r,per,rate:per*r.aph,count,hours:count==null?null:count/r.aph};
+            });
+        }
+        const sorting=rankSortState(targetMode);
+        rankSortRows(rows,sorting.selected,sorting.direction,!!market,getLang()==='zh'?'zh-CN':'en');
         if(!rows.length){body.textContent=t.rankEmpty;return;}
         const cols=targetMode?t.rankTargetCols:t.rankCols;
-        const th=cols.map((c,i)=>'<th style="text-align:'+(i>=3?'right':'left')+';white-space:nowrap;padding:6px 8px;position:sticky;top:0;background:#1f2240;">'+esc(c)+'</th>').join('');
-        const sortCol=targetMode?{rate:4,net:7,xp:8}[rankPref.targetSort]:{value:3,net:4,xp:5}[rankPref.sort];
+        const keys=rankSortKeys(targetMode),sortCol=keys.indexOf(sorting.selected);
+        const th=cols.map((c,i)=>{
+            const key=keys[i],active=key===sorting.selected,align=i>=3?'right':'left';
+            const base='<th scope="col" style="text-align:'+align+';white-space:nowrap;padding:6px 8px;position:sticky;top:0;background:#1f2240;z-index:1;"';
+            if(!key)return base+'>'+esc(c)+'</th>';
+            const arrow=active?(sorting.direction==='asc'?'▲':'▼'):'↕';
+            const hint=getLang()==='zh'?'点击排序':'Click to sort';
+            return base+' aria-sort="'+(active?(sorting.direction==='asc'?'ascending':'descending'):'none')+'"><button type="button" data-rank-sort="'+key+'" title="'+hint+'" style="background:none;border:0;padding:0;cursor:pointer;font:inherit;color:'+(active?CONFIG.color:'inherit')+';white-space:nowrap;text-align:'+align+';">'+esc(c)+' <span aria-hidden="true" style="font-size:10px;color:'+(active?CONFIG.color:'#8589a7')+';">'+arrow+'</span></button></th>';
+        }).join('');
         const td=(v,i,extra='')=>'<td style="padding:4px 8px;text-align:'+(i>=3?'right':'left')+';white-space:nowrap;'+(i===sortCol?'color:'+CONFIG.color+';font-weight:bold;':'')+extra+'">'+v+'</td>';
         const trs=rows.map((r,idx)=>{
             const href=rankIconHref(r,cd);
@@ -1201,7 +1245,7 @@
             const lvTxt='Lv.'+r.req+(r.lv!=null?' <span style="color:#888">('+r.lv+')</span>':'');
             const warn=!targetMode&&(r.noBid||r.noAsk)?' <span style="color:#e06060;font-size:11px;" title="'+esc(r.noBid?t.rankNoBidTip:t.rankNoAskTip)+'">'+esc(r.noBid?t.rankNoBid:t.rankNoAsk)+'</span>':'';
             const common=td(idx+1,0,'color:#888;')+td(name+warn,1)+td(esc(r.skill)+' '+lvTxt,2);
-            const rest=targetMode?td(fmtYield(r.per),3)+td(fmtYield(r.rate),4)+td(r.count?r.count.toLocaleString():'—',5)+td(r.count?fmtHours(r.count/r.aph):'—',6)+td(market?fmt(r.net):'—',7)+td(fmt(r.xp),8):td(fmt(r.value),3)+td(r.hasInputs?fmt(r.net):'<span style="color:#666">=</span>',4)+td(fmt(r.xp),5);
+            const rest=targetMode?td(fmtYield(r.per),3)+td(fmtYield(r.rate),4)+td(r.count?r.count.toLocaleString():'—',5)+td(r.hours!=null?'<span title="'+esc(fmtHours(r.hours)+(r.hours>=720?(getLang()==='zh'?'（1个月按30天）':' (30 days per month)') : ''))+'">'+esc(rankFormatDuration(r.hours))+'</span>':'—',6)+td(market?fmt(r.net):'—',7)+td(fmt(r.xp),8):td(fmt(r.value),3)+td(r.hasInputs?fmt(r.net):'<span style="color:#666">=</span>',4)+td(fmt(r.xp),5);
             return '<tr style="'+(r.can===false?'opacity:.45;':'')+'border-top:1px solid #2c3050;">'+common+rest+'</tr>';
         }).join('');
         body.innerHTML='<table style="width:100%;border-collapse:collapse;font-size:12px;color:#ddd;font-family:inherit;"><thead><tr>'+th+'</tr></thead><tbody>'+trs+'</tbody></table>';
@@ -1305,12 +1349,6 @@
                     <button data-scope="all" style="${btn}">${t.rankAll}</button>
                     <select class="mwi-rank-skill" style="${sel}">${skillOpts}</select>
                     <select class="mwi-rank-cat" style="${sel}display:none;"></select>
-                    <select class="mwi-rank-sort" style="${sel}">
-                        <option value="value">${t.rankSortValue}</option>
-                        <option value="net">${t.rankSortNet}</option>
-                        <option value="xp">${t.rankSortXp}</option>
-                    </select>
-                    <select class="mwi-rank-target-sort" style="${sel}display:none;"><option value="rate">${t.rankRate}</option><option value="net">${t.rankSortNet}</option><option value="xp">${t.rankSortXp}</option></select>
                     <select class="mwi-rank-sell" style="${sel}" title="${esc(t.rankSellTip)}">
                         <option value="bid">${t.rankSellBid}</option>
                         <option value="ask">${t.rankSellAsk}</option>
@@ -1345,7 +1383,7 @@
         modal.addEventListener('click', e => {
             if (e.target === modal || e.target.closest('.mwi-rank-close')) { modal.remove(); return; }
             const mode=e.target.closest('[data-mode]');
-            if(mode){if(rankPref.mode!==mode.dataset.mode){rankPref.mode=mode.dataset.mode;if(rankPref.mode==='target'){rankPref.skill='';rankPref.cat='';rankPref.targetSort='rate';modal.dataset.pickerOpen=rankPref.target?'0':'1';}}saveRankPref();renderRank();return;}
+            if(mode){if(rankPref.mode!==mode.dataset.mode){rankPref.mode=mode.dataset.mode;if(rankPref.mode==='target'){rankPref.skill='';rankPref.cat='';modal.dataset.pickerOpen=rankPref.target?'0':'1';}}saveRankPref();renderRank();return;}
             if(e.target.closest('.mwi-rank-target')){modal.dataset.pickerOpen=modal.dataset.pickerOpen==='1'?'0':'1';renderRank();return;}
             const itemCat=e.target.closest('[data-item-cat]');
             if(itemCat){rankPref.targetCategory=itemCat.dataset.itemCat;rankPref.targetGroup='';modal.querySelector('.mwi-rank-search').value='';renderRank();modal.querySelector('.mwi-rank-item-grid').scrollTop=0;saveRankPref();return;}
@@ -1353,6 +1391,17 @@
             if(itemGroup){rankPref.targetGroup=itemGroup.dataset.itemGroup;renderRank();modal.querySelector('.mwi-rank-item-grid').scrollTop=0;saveRankPref();return;}
             const targetItem=e.target.closest('[data-target-item]');
             if(targetItem){rankPref.target=targetItem.dataset.targetItem;modal.querySelector('.mwi-rank-search').value='';modal.dataset.pickerOpen='0';saveRankPref();renderRank();return;}
+            const sortBtn=e.target.closest('button[data-rank-sort]');
+            if(sortBtn){
+                const key=sortBtn.dataset.rankSort,target=rankPref.mode==='target',state=rankSortState(target);
+                if(!rankSortKeys(target).includes(key))return;
+                rankPref[state.key]=key;
+                rankPref[state.dir]=state.selected===key?(state.direction==='asc'?'desc':'asc'):rankDefaultDir(key);
+                const restoreFocus=document.activeElement===sortBtn;
+                saveRankPref();renderRank();
+                if(restoreFocus)modal.querySelector('[data-rank-sort="'+key+'"]')?.focus({preventScroll:true});
+                return;
+            }
             const action=e.target.closest('button[data-action]');
             if(action&&e.isTrusted){const hrid=action.dataset.action;const item=rankPref.target;const qty=rankQty(rankPref.quantity);modal.remove();openRankedAction(hrid,item,qty);return;}
             const sc = e.target.closest('[data-scope]');
@@ -1368,8 +1417,6 @@
         modal.addEventListener('change', e => {
             if (e.target.matches('.mwi-rank-skill')) { rankPref.skill = e.target.value; rankPref.cat = ''; }
             if (e.target.matches('.mwi-rank-cat')) rankPref.cat = e.target.value;
-            if (e.target.matches('.mwi-rank-sort')) rankPref.sort = e.target.value;
-            if(e.target.matches('.mwi-rank-target-sort'))rankPref.targetSort=e.target.value;
             if (e.target.matches('.mwi-rank-sell')) rankPref.sell = e.target.value;
             saveRankPref();
             renderRank();
