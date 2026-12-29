@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [银河奶牛] 挂机流水
 // @namespace    mwi-idle-ledger
-// @version      0.1.11
+// @version      0.1.12
 // @homepageURL  https://github.com/Sophophobia/MWIMods
 // @updateURL    https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-idle-ledger.user.js
 // @downloadURL  https://raw.githubusercontent.com/Sophophobia/MWIMods/main/mwi-idle-ledger.user.js
@@ -94,13 +94,15 @@
   "最近8小时": "Last 8 hours",
   "最近7天": "Last 7 days",
   "最近30天": "Last 30 days",
-  "次数*为已记录完成事件数。": "Count* shows recorded completion events.",
+  "次数为服务器确认的累计计数增量；*为仅有完成事件数的记录，+?为部分次数未确认。": "Counts are server-confirmed counter deltas; * indicates event-only records and +? indicates partially unconfirmed counts.",
   "自定义时间范围": "Custom range",
   "开始时间": "Start",
   "结束时间": "End",
   "请选择有效的起止时间。": "Choose valid start and end times.",
   "已记录行动完成事件数（可能不含额外完成次数）": "Recorded action completion events (may exclude additional completions)",
   "暂无行动完成次数记录": "No recorded action completion events",
+  "服务器确认的行动次数": "Server-confirmed action count",
+  "未确认次数的完成事件": "Completion events without confirmed counts",
   "读取记录中…": "Loading history…",
   "加载中…": "Loading…",
   "买入记录": "Buy History",
@@ -224,6 +226,46 @@
     'drink_slots_updated':'饮品栏更新'
   };
 
+  // currentCount is cumulative for one character action id, not the quantity of this completion.
+  function actionCounterValue(a){
+    const v=num(a?.currentCount);
+    return Number.isSafeInteger(v)&&v>=0?v:null;
+  }
+  class ActionCounters {
+    constructor(actions){
+      this.byId=new Map();
+      for(const a of actions||[])this.observeQueue(a);
+    }
+    remember(id,entry){
+      this.byId.delete(id);this.byId.set(id,entry);
+      if(this.byId.size>512)this.byId.delete(this.byId.keys().next().value);
+    }
+    observeQueue(a){
+      if(a?.id==null||!a.actionHrid)return;
+      const id=String(a.id),old=this.byId.get(id),count=actionCounterValue(a);
+      // Snapshot/queue messages establish a baseline only. Existing progress is advanced
+      // exclusively by completion messages, so an earlier queue update cannot eat a completion.
+      if(!old||old.action!==a.actionHrid||(old.done&&a.isDone===false&&count===0)){
+        this.remember(id,{action:a.actionHrid,count,done:a.isDone===true});
+      }
+    }
+    complete(a,fallbackId){
+      if(a?.id==null||!a.actionHrid){
+        // Without a reliable action identity, avoid crediting its later cumulative delta twice.
+        if(fallbackId!=null){
+          const id=String(fallbackId),old=this.byId.get(id);
+          if(old)this.remember(id,{...old,count:null});
+        }
+        return null;
+      }
+      const id=String(a.id),old=this.byId.get(id),count=actionCounterValue(a);
+      const before=old?.action===a.actionHrid?old.count:null;
+      const delta=before!=null&&count!=null&&count>=before?count-before:null;
+      this.remember(id,{action:a.actionHrid,count,done:a.isDone===true||Boolean(old?.done&&old.action===a.actionHrid)});
+      return delta;
+    }
+  }
+
   // 使用服务器发来的最终数量，而不是把最终数量误当作本次获得数量。
   class LedgerState {
     constructor(msg) {
@@ -231,6 +273,7 @@
       this.inventory = new Map();
       this.orders = new Map();
       this.queue = new Map((msg.characterActions || []).filter(a => a?.id != null && !a.isDone).map(a=>[String(a.id),a]));
+      this.actionCounters = new ActionCounters([...this.queue.values()]);
       this.run = null;
       this.recentRuns = new Map();
       this.labyrinth = labyrinthSnapshot(msg.labyrinth);
@@ -547,6 +590,8 @@
     for (const a of updates) {
       if (a?.id==null) continue;
       const key=String(a.id);
+      // A previously unseen already-finished row is not a safe starting baseline.
+      if(a.isDone!==true)state.actionCounters.observeQueue({...state.queue.get(key),...a});
       if (a.isDone===true) state.queue.delete(key);
       else if (a.isDone===false) state.queue.set(key,{...state.queue.get(key),...a});
     }
@@ -729,7 +774,8 @@
           current.drinkSignals=current.drinkSignals.filter(x=>!(x.key===c.key&&x.runId===run.runId));
         }
       }
-      if(changes.length||xp.length||msg.type==='action_completed')persist({ ...base, type:'action', action, actionId:completed?.id ?? run?.actionId ?? null, runId:run?.runId ?? null, changes, xp, source:msg.type, ...(msg.type==='action_completed'?{completionEvents:1}:{}) });
+      const actionCount=msg.type==='action_completed'?current.actionCounters.complete(completed,run?.actionId??current.run?.actionId):null;
+      if(changes.length||xp.length||msg.type==='action_completed')persist({ ...base, type:'action', action, actionId:completed?.id ?? run?.actionId ?? null, runId:run?.runId ?? null, changes, xp, source:msg.type, ...(msg.type==='action_completed'?{completionEvents:1,actionCount}:{}) });
       if (msg.type==='action_completed' && completed?.isDone===true && completed.id!=null) {
         const id=String(completed.id);
         current.queue.delete(id);
@@ -793,7 +839,7 @@
   }
   function buildTimeline(rows, liveRunId, until) {
     const groups=[], byRun=new Map(), orphanXp=[]; let lastLegacy=null;
-    const newGroup=(r,key)=>({key,action:r.action,start:r.time,end:r.time,hasStart:false,hasEnd:false,live:false,count:0,completionEvents:0,inferredXp:false,items:new Map(),xp:new Map(),labyrinth:[]});
+    const newGroup=(r,key)=>({key,action:r.action,start:r.time,end:r.time,hasStart:false,hasEnd:false,live:false,count:0,completionEvents:0,confirmedEvents:0,confirmedCount:0,unknownCountEvents:0,inferredXp:false,items:new Map(),xp:new Map(),labyrinth:[]});
     const ordered=rows.slice().sort((a,b)=>a.time-b.time||(a.id||0)-(b.id||0));
     // Re-evaluate legacy orphan XP only within a uniquely observed labyrinth interval.
     for (const r of ordered) {
@@ -822,8 +868,13 @@
       }
       g.count++;
       if(r.xpAttribution==='labyrinth_time')g.inferredXp=true;
-      // Older rows preserve the source but not any action quantity. Count only observed completion events.
-      if(r.source==='action_completed')g.completionEvents+=1;
+      // Old rows have no counter delta; never substitute one event for one actual action.
+      if(r.source==='action_completed'){
+        g.completionEvents+=1;
+        if(Number.isSafeInteger(r.actionCount)&&r.actionCount>=0){
+          g.confirmedCount+=r.actionCount;g.confirmedEvents+=1;
+        }else g.unknownCountEvents+=1;
+      }
       for(const x of r.xp||[])g.xp.set(x.key,(g.xp.get(x.key)||0)+x.q);
       for (const c of r.changes||[]) {
         const v=g.items.get(c.key)||{gain:0,used:0};
@@ -865,7 +916,7 @@
       if(prev&&prev.action===g.action&&g.start-prev.end<=2*60000&&
         !/\/actions\/(alchemy|enhancing)\//.test(g.action)) {
         prev.end=Math.max(prev.end,g.end);
-        prev.hasEnd=g.hasEnd;prev.live=prev.live||g.live;prev.count+=g.count;prev.completionEvents+=g.completionEvents;prev.inferredXp=prev.inferredXp||g.inferredXp;prev.labyrinth.push(...g.labyrinth);for(const [k,q] of g.xp)prev.xp.set(k,(prev.xp.get(k)||0)+q);
+        prev.hasEnd=g.hasEnd;prev.live=prev.live||g.live;prev.count+=g.count;prev.completionEvents+=g.completionEvents;prev.confirmedCount+=g.confirmedCount;prev.confirmedEvents+=g.confirmedEvents;prev.unknownCountEvents+=g.unknownCountEvents;prev.inferredXp=prev.inferredXp||g.inferredXp;prev.labyrinth.push(...g.labyrinth);for(const [k,q] of g.xp)prev.xp.set(k,(prev.xp.get(k)||0)+q);
         for(const [key,v] of g.items) {
           const total=prev.items.get(key)||{gain:0,used:0};
           total.gain+=v.gain;total.used+=v.used;total.drink=(total.drink||0)+(v.drink||0);
@@ -967,6 +1018,15 @@
     }))+'</div>';
     return html;
   }
+  function sessionActionCount(g){
+    if(g.confirmedEvents){
+      return {count:'×'+exactNum(g.confirmedCount)+(g.unknownCountEvents?'+?':''),
+        hint:'服务器确认的行动次数: '+exactNum(g.confirmedCount)+(g.unknownCountEvents?'；未确认次数的完成事件: '+exactNum(g.unknownCountEvents):'')};
+    }
+    if(g.completionEvents)return {count:'×'+exactNum(g.completionEvents)+'*',
+      hint:'已记录行动完成事件数（可能不含额外完成次数）: '+exactNum(g.completionEvents)};
+    return {count:'—',hint:'暂无行动完成次数记录'};
+  }
   function timelineCards(groups) {
     if(!groups.length)return '当前查看范围没有挂机流水。';
     return groups.map(g=>{
@@ -974,8 +1034,7 @@
       const hint=g.live?(g.hasStart?'进行中':'进行中 · 起点估算'):g.hasStart&&g.hasEnd?'已结束':'按已记录消息估算';
       const name=esc(getName(g.action)), time=esc(timeRange(g.start,g.end)), duration=esc(elapsed(g.start,g.end));
       const key=esc(g.key), isOpen=expandedSessions.has(g.key);
-      const count=g.completionEvents?'×'+exactNum(g.completionEvents)+'*':'—';
-      const countHint=g.completionEvents?'已记录行动完成事件数（可能不含额外完成次数）: '+exactNum(g.completionEvents):'暂无行动完成次数记录';
+      const {count,hint:countHint}=sessionActionCount(g);
       return '<details class="ledger-session" data-session-key="'+key+'"'+(isOpen?' open':'')+'><summary class="session-header"><span class="session-main">'+actionIcon(g.action)+'<strong title="'+name+'">'+name+'</strong><span class="session-count" title="'+esc(countHint)+'">'+count+'</span><span class="session-time" title="'+time+' · '+duration+' · '+hint+'">'+time+' · '+duration+' · '+hint+'</span></span><span class="session-totals"><span><small>经验</small> <b title="'+esc(exactNum(xpTotal(g)))+'" class="xp">'+(g.xp.size?fmt(xpTotal(g)):'—')+'</b></span><span><small>收获</small> <b class="positive">'+fmt(v.gain)+'</b></span><span><small>支出</small> <b class="negative">'+fmt(v.used)+'</b></span><span><small title="'+(v.missing?'部分物品缺价，合计不完整':'按市场快照估算')+'">净值'+(v.missing?'*':'')+'</small> <b class="'+(v.gain-v.used>=0?'positive':'negative')+'">'+signed(v.gain-v.used)+'</b></span></span></summary><div class="session-cols"><div><h4 class="positive">收获</h4>'+sideList(g.items,true)+'</div><div><h4 class="negative">消耗 / 支出</h4>'+sideList(g.items,false)+'</div></div>'+extraDetails(g)+'</details>';
     }).join('');
   }
@@ -1115,7 +1174,7 @@
   function open() {
     if (panel) { close(); return; }
     panel=document.createElement('div'); panel.id='mwi-idle-ledger-panel';panel.lang=locale();
-    panel.innerHTML=ui(`<div class="ledger-dialog" role="dialog" aria-label="挂机流水"><header><b>挂机流水</b><button data-act="refresh">刷新</button><button data-act="export">导出 JSON</button><button data-act="close">×</button></header><div class="ledger-toolbar"><select data-role="range"><option value="all">全部流水</option><option value="24">最近24小时</option><option value="1">最近1小时</option><option value="8">最近8小时</option><option value="168">最近7天</option><option value="720">最近30天</option><option value="custom">自定义时间范围</option></select><span class="ledger-custom-range" hidden><label>开始时间 <input type="datetime-local" data-role="custom-start" step="60"></label><span aria-hidden="true">–</span><label>结束时间 <input type="datetime-local" data-role="custom-end" step="60"></label></span></div><div class="ledger-meta"></div><nav><button data-kind="summary">总览</button><button data-kind="actions">挂机时间线</button><button data-kind="trades">市场交易</button><button data-kind="wallet">金币流水</button></nav><div class="ledger-body">加载中…</div><footer>安装并刷新后自动记录；切换查看范围不会影响记录。流水保存在本浏览器，不自动删除。经验、迷宫进度和茶水仅记录服务器可确认的数据；旧记录不补算。次数*为已记录完成事件数。</footer></div>`);
+    panel.innerHTML=ui(`<div class="ledger-dialog" role="dialog" aria-label="挂机流水"><header><b>挂机流水</b><button data-act="refresh">刷新</button><button data-act="export">导出 JSON</button><button data-act="close">×</button></header><div class="ledger-toolbar"><select data-role="range"><option value="all">全部流水</option><option value="24">最近24小时</option><option value="1">最近1小时</option><option value="8">最近8小时</option><option value="168">最近7天</option><option value="720">最近30天</option><option value="custom">自定义时间范围</option></select><span class="ledger-custom-range" hidden><label>开始时间 <input type="datetime-local" data-role="custom-start" step="60"></label><span aria-hidden="true">–</span><label>结束时间 <input type="datetime-local" data-role="custom-end" step="60"></label></span></div><div class="ledger-meta"></div><nav><button data-kind="summary">总览</button><button data-kind="actions">挂机时间线</button><button data-kind="trades">市场交易</button><button data-kind="wallet">金币流水</button></nav><div class="ledger-body">加载中…</div><footer>安装并刷新后自动记录；切换查看范围不会影响记录。流水保存在本浏览器，不自动删除。经验、迷宫进度和茶水仅记录服务器可确认的数据；旧记录不补算。次数为服务器确认的累计计数增量；*为仅有完成事件数的记录，+?为部分次数未确认。</footer></div>`);
     document.body.append(panel); panel.querySelector('[data-role=range]').value=range; syncCustomRange();
     function tabs(){panel.querySelectorAll('[data-kind]').forEach(b=>b.classList.toggle('selected', b.dataset.kind===kind));} tabs();
     panel.addEventListener('click',e=>{
