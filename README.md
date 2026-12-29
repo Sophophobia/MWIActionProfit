@@ -10,9 +10,13 @@ The mods can be installed independently or used together. They display informati
 
 ## 安装 / Installation
 
+**中文**
+
 1. 安装浏览器扩展 [Tampermonkey](https://www.tampermonkey.net/)。
 2. 点击下表所需 Mod 的安装链接，在 Tampermonkey 中确认安装。
 3. 刷新游戏页面。之后可以通过 Tampermonkey 自动检查更新，或手动点击「检查更新」。
+
+**English**
 
 1. Install the [Tampermonkey](https://www.tampermonkey.net/) browser extension.
 2. Click the installation link for the desired mod in the table below and confirm installation in Tampermonkey.
